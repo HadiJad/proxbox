@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  px — run any command through proxychains4 via a ProxBox task
+#
+#  Usage:
+#     ./px <task|port|index> <command> [args...]
+#     ./px 1 curl -s https://api.ipify.org
+#     ./px task1-eu git clone https://github.com/org/repo.git
+#     ./px 1081 wget https://example.com/file.zip
+#     ./px -l                 # list tasks / ports
+#
+#  Works from any directory: the config path is resolved against the project.
+# =============================================================================
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")" && pwd)"
+TASKS_DIR="$ROOT/runtime/proxychains"
+TASKS_FILE="$ROOT/runtime/tasks.tsv"
+
+usage() {
+  cat <<EOF
+usage: px <task|port|index> <command> [args...]
+
+  examples:
+    px 1 curl -s https://api.ipify.org
+    px task1-eu git clone https://github.com/org/repo.git
+    px 1081 wget https://example.com/file.zip
+    px -l
+
+  notes:
+    - proxychains4 is used with the task's mixed (SOCKS5+HTTP) port.
+    - for a pure SOCKS5 path use:  ./sx <task> <command>
+    - in a shell:  source ./aliases.sh  -> px1..pxN
+
+  windows / wsl2:
+    - px and proxychains4 work INSIDE WSL only (LD_PRELOAD).
+    - from Windows use the same mixed port directly, e.g. FoxyProxy ->
+      HTTP 127.0.0.1:1081, or:  curl.exe -x http://127.0.0.1:1081 URL
+    - see README.en.md section 11 / README.fa.md بخش ۱۱
+
+Available tasks (index / name / mixed port / socks port):
+$(awk -F'\t' 'NR>1 {printf "  %2d  %-18s %-6s %s\n", NR-1, $1, $2, ($3==""?"-":$3)}' "$TASKS_FILE" 2>/dev/null || echo "  (run ./proxbox-cli setup first)")
+EOF
+}
+
+if [ "${1:-}" = "-l" ] || [ "${1:-}" = "--list" ] || [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  usage
+  exit 0
+fi
+if [ $# -lt 2 ]; then
+  usage >&2
+  exit 2
+fi
+
+KEY="$1"; shift
+
+# 1) exact task name
+if [ -f "$TASKS_DIR/$KEY.conf" ]; then
+  TASK="$KEY"
+else
+  # 2) match against the task table (name, mixed port, socks port)
+  TASK="$(awk -F'\t' -v k="$KEY" 'NR>1 && ($1==k || $2==k || $3==k) {print $1; exit}' "$TASKS_FILE" 2>/dev/null || true)"
+  # 3) numeric ordinal (px 1, px 2, ...)
+  if [ -z "$TASK" ] && [[ "$KEY" =~ ^[0-9]+$ ]]; then
+    TASK="$(awk -F'\t' -v n="$KEY" 'NR==n+1 {print $1; exit}' "$TASKS_FILE" 2>/dev/null || true)"
+  fi
+fi
+
+CONF="$TASKS_DIR/${TASK:-$KEY}.conf"
+if [ -z "${TASK:-}" ] || [ ! -f "$CONF" ]; then
+  echo "[XX] unknown task '$KEY' — run: ./px -l" >&2
+  exit 1
+fi
+if ! command -v proxychains4 >/dev/null 2>&1; then
+  echo "[XX] proxychains4 is not installed — sudo apt install proxychains4" >&2
+  exit 1
+fi
+
+exec proxychains4 -f "$CONF" "$@"

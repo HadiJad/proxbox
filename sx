@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  sx — run any command through a ProxBox SOCKS5 port using environment vars
+#
+#  This is the alternative to proxychains4 for tools that honour *_PROXY
+#  (curl, git, pip, wget, ...) or that cannot be LD_PRELOADed (static Go
+#  binaries). It uses the dedicated SOCKS5 listener of the task.
+#
+#  Usage:
+#     ./sx <task|port|index> <command> [args...]
+#     ./sx 1 curl -s https://api.ipify.org
+#     ./sx task3-manual git clone https://github.com/org/repo.git
+#     ./sx -l                 # list tasks / ports
+# =============================================================================
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")" && pwd)"
+TASKS_FILE="$ROOT/runtime/tasks.tsv"
+LISTEN="127.0.0.1"
+
+usage() {
+  cat <<EOF
+usage: sx <task|port|index> <command> [args...]
+
+  examples:
+    sx 1 curl -s https://api.ipify.org
+    sx task3-manual git clone https://github.com/org/repo.git
+    sx 1081 wget https://example.com/file.zip
+    sx -l
+
+  notes:
+    - uses the task's SOCKS5-only port (2081-2095); if it is not up yet,
+      it falls back to the mixed port (which also speaks SOCKS5).
+    - exports ALL_PROXY + HTTP(S)_PROXY as socks5h://127.0.0.1:<port>
+      so static Go binaries and *_PROXY-aware tools work too.
+    - in a shell:  source ./aliases.sh  -> sx1..sxN
+
+  windows / wsl2:
+    - sx works INSIDE WSL only (Unix environment variables).
+    - from Windows use the same SOCKS5 port directly, e.g. FoxyProxy ->
+      SOCKS5 127.0.0.1:2081, or:  curl.exe --socks5-hostname 127.0.0.1:2081 URL
+    - see README.en.md section 11 / README.fa.md بخش ۱۱
+
+Available tasks (index / name / mixed port / socks port):
+$(awk -F'\t' 'NR>1 {printf "  %2d  %-18s %-6s %s\n", NR-1, $1, $2, ($3==""?"-":$3)}' "$TASKS_FILE" 2>/dev/null || echo "  (run ./proxbox-cli setup first)")
+EOF
+}
+
+if [ "${1:-}" = "-l" ] || [ "${1:-}" = "--list" ] || [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  usage
+  exit 0
+fi
+if [ $# -lt 2 ]; then
+  usage >&2
+  exit 2
+fi
+
+KEY="$1"; shift
+
+ROW="$(awk -F'\t' -v k="$KEY" 'NR>1 && ($1==k || $2==k || $3==k) {print; exit}' "$TASKS_FILE" 2>/dev/null || true)"
+if [ -z "$ROW" ] && [[ "$KEY" =~ ^[0-9]+$ ]]; then
+  ROW="$(awk -F'\t' -v n="$KEY" 'NR==n+1 {print; exit}' "$TASKS_FILE" 2>/dev/null || true)"
+fi
+if [ -z "$ROW" ]; then
+  echo "[XX] unknown task '$KEY' — run: ./sx -l" >&2
+  exit 1
+fi
+
+MIXED="$(printf '%s\n' "$ROW" | cut -f2)"
+SOCKS="$(printf '%s\n' "$ROW" | cut -f3)"
+[ -n "$SOCKS" ] || SOCKS="$MIXED"
+
+# before the SOCKS listener is up (e.g. right after editing settings), fall
+# back to the mixed port — it speaks SOCKS5 as well.
+if ! timeout 1 bash -c "</dev/tcp/$LISTEN/$SOCKS" 2>/dev/null; then
+  SOCKS="$MIXED"
+fi
+
+SOCKS_URL="socks5h://$LISTEN:$SOCKS"
+
+export ALL_PROXY="$SOCKS_URL" all_proxy="$SOCKS_URL"
+export HTTP_PROXY="$SOCKS_URL" http_proxy="$SOCKS_URL"
+export HTTPS_PROXY="$SOCKS_URL" https_proxy="$SOCKS_URL"
+export NO_PROXY="localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+export no_proxy="$NO_PROXY"
+export SOCKS_PROXY="$SOCKS_URL" socks_proxy="$SOCKS_URL"
+
+exec "$@"

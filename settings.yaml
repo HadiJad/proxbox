@@ -1,0 +1,194 @@
+# =====================================================================
+#  ProxBox — main settings file | فایل تنظیمات اصلی پروژه
+#
+#  After ANY change to this file run:   |  بعد از هر تغییر این فایل:
+#      ./proxbox-cli setup && ./proxbox-cli restart
+#
+#  This file is the ONLY file you normally edit. Everything else under
+#  runtime/ is generated automatically from it.
+# =====================================================================
+
+subscription:
+  # --- Subscription source (Shadowmere) | منبع اشتراک ---
+  # Base64 subscription of free/public Shadowsocks nodes.
+  url: "https://shadowmere.xyz/api/b64sub/"
+  # Mirror fallback (used by `doctor`/`list-sources` when the main URL fails)
+  mirror_url: "https://old.shadowmere.akiel.dev/api/b64sub"
+  # IMPORTANT: Shadowmere sits behind Cloudflare — a browser-like
+  # User-Agent is REQUIRED or the download returns HTTP 403.
+  user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+  # ⭐ AUTO-UPDATE: mihomo re-downloads this source every N seconds by itself.
+  # Other sources (if you add `subscriptions:` below) each have their own value.
+  interval_seconds: 1800           # 1800 = every 30 minutes
+  # Regex of node names to DROP (example: Iran nodes). Set to "" to keep all.
+  exclude_filter: "(?i)iran|tehran"
+
+# ---------------------------------------------------------------------
+#  OPTIONAL: several sources at once (more nodes = more exit IPs).
+#  Each entry becomes its own mihomo proxy-provider and all of them feed
+#  every task group. When this list is present it REPLACES `subscription:`
+#  above (but `subscription:` still supplies the default UA/mirror).
+#  Uncomment and add as many SS/base64/clash subscriptions as you like:
+# ---------------------------------------------------------------------
+# subscriptions:
+#   - name: shadowmere
+#     url: "https://shadowmere.xyz/api/b64sub"
+#     interval_seconds: 1800
+#     exclude_filter: "(?i)iran|tehran"
+#   - name: my-second-source
+#     url: "https://example.com/api/b64sub"     # base64 ss:// list or clash yaml
+#     interval_seconds: 3600
+#     exclude_filter: ""
+
+general:
+  # Bind all local proxy ports to loopback only (secure).
+  # Change to "0.0.0.0" ONLY if you know what you are doing.
+  listen: "127.0.0.1"
+  log_level: "info"                # debug | info | warning | error | silent
+  controller_host: "127.0.0.1"
+  controller_port: 9090
+  # REST API secret used by `proxbox-cli list/switch/update`.
+  controller_secret: "proxbox-change-me"
+  # Health-check / latency-test target (measured THROUGH each proxy).
+  health_check_url: "https://www.gstatic.com/generate_204"
+  health_check_interval: 300       # seconds between node health checks
+
+# ---------------------------------------------------------------------
+#  TASKS — هر وظیفه = یک پورت mixed (SOCKS5+HTTP) + یک پورت SOCKS5 + یک گروه نود
+#  Every task creates:
+#    * a mixed (SOCKS5+HTTP) listener on 127.0.0.1:<port>
+#    * a SOCKS5-only listener on 127.0.0.1:<socks_port>   → used by ./sx
+#    * a proxy group the listeners always route through
+#    * a ready-to-use proxychains config: runtime/proxychains/<name>.conf
+#    * aliases: pxN (proxychains) and sxN (SOCKS env) inside ./bin/aliases
+#
+#  strategy:
+#    url-test     → automatically pick the fastest ALIVE node (filter applied)
+#    select       → you pick the node manually (./proxbox-cli switch ...)
+#    fallback     → first alive node in order
+#    load-balance → rotate across nodes (round-robin) = many exit IPs
+# ---------------------------------------------------------------------
+tasks:
+  # ---- core tasks (kept from v1) ----
+  - name: task1-eu
+    port: 1081
+    socks_port: 2081
+    strategy: url-test
+    filter: "(?i)germany|frankfurt|berlin|netherlands|amsterdam|france|paris|austria|vienna|sweden|stockholm|finland|helsinki|poland|warsaw|switzerland|zurich|uk|london"
+
+  - name: task2-fastest
+    port: 1082
+    socks_port: 2082
+    strategy: url-test
+    filter: ""
+
+  - name: task3-manual
+    port: 1083
+    socks_port: 2083
+    strategy: select
+    filter: ""
+
+  # ---- more regions = more different exit IPs ----
+  - name: task4-us
+    port: 1084
+    socks_port: 2084
+    strategy: url-test
+    filter: "(?i)united states|usa|atlanta|reston|miami|chicago|los angeles|new york|santa clara|washington|phoenix|ashburn|clifton"
+
+  - name: task5-japan
+    port: 1085
+    socks_port: 2085
+    strategy: url-test
+    filter: "(?i)japan|tokyo|osaka|inzai"
+
+  - name: task6-singapore
+    port: 1086
+    socks_port: 2086
+    strategy: url-test
+    filter: "(?i)singapore"
+
+  - name: task7-uk
+    port: 1087
+    socks_port: 2087
+    strategy: url-test
+    filter: "(?i)united kingdom|london|manchester"
+
+  - name: task8-germany
+    port: 1088
+    socks_port: 2088
+    strategy: url-test
+    filter: "(?i)germany|frankfurt|berlin|falkenstein"
+
+  - name: task9-netherlands
+    port: 1089
+    socks_port: 2089
+    strategy: url-test
+    filter: "(?i)netherlands|amsterdam"
+
+  - name: task10-canada
+    port: 1090
+    socks_port: 2090
+    strategy: url-test
+    filter: "(?i)canada|toronto|montreal|beauharnois|quebec|qc"
+
+  - name: task11-turkey
+    port: 1091
+    socks_port: 2091
+    strategy: url-test
+    filter: "(?i)türkiye|turkiye|turkey|istanbul"
+
+  - name: task12-asia
+    port: 1092
+    socks_port: 2092
+    strategy: url-test
+    filter: "(?i)japan|singapore|hong kong|korea|india|philippines|tokyo|osaka"
+
+  # ---- rotating IPs: each new connection may exit from a different node ----
+  - name: task13-rotate
+    port: 1093
+    socks_port: 2093
+    strategy: load-balance
+    lb_strategy: round-robin
+    filter: ""
+
+  # ---- manual pickers per region (switch node whenever you want) ----
+  - name: task14-eu-manual
+    port: 1094
+    socks_port: 2094
+    strategy: select
+    filter: "(?i)germany|frankfurt|berlin|netherlands|amsterdam|france|paris|austria|vienna|sweden|stockholm|finland|helsinki|poland|warsaw|switzerland|zurich|uk|london"
+
+  - name: task15-us-manual
+    port: 1095
+    socks_port: 2095
+    strategy: select
+    filter: "(?i)united states|usa|atlanta|reston|miami|chicago|los angeles|new york|santa clara|washington|phoenix|ashburn|clifton"
+
+# ---------------------------------------------------------------------
+#  OPTIONAL: your OWN Shadowsocks servers (dedicated / private).
+#  They are added to every task group, so after setup+restart you can:
+#      ./proxbox-cli list -v
+#      ./proxbox-cli switch task3-manual my-ss-server
+#  Notes:
+#    * the free Shadowmere nodes are ALREADY Shadowsocks — mihomo acts as
+#      the local ss-client, so this section is only for servers YOU own.
+#    * cipher: chacha20-ietf-poly1305 or aes-256-gcm (recommended)
+# ---------------------------------------------------------------------
+shadowsocks: []
+#  - name: my-ss-server
+#    server: 1.2.3.4
+#    port: 8388
+#    cipher: chacha20-ietf-poly1305
+#    password: "STRONG-PASSWORD"
+#    udp: true
+
+# Full mihomo proxy dicts also work (any protocol mihomo supports: ss, vmess,
+# vless, trojan, hysteria2, ...). Example:
+static_proxies: []
+#  - name: my-vless
+#    type: vless
+#    server: 5.6.7.8
+#    port: 443
+#    uuid: "00000000-0000-0000-0000-000000000000"
+#    tls: true
+#    servername: example.com

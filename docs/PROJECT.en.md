@@ -1,0 +1,1001 @@
+# ProxBox — Complete Project Reference (English)
+
+> Standalone document. Everything needed to understand, operate, extend and
+> modify the project is here. The Persian twin is `docs/PROJECT.fa.md`.
+>
+> Version in this snapshot: **v1.0.1** · Project root: wherever you extract it (e.g. `~/proxbox`)
+> (all paths below are relative to the project root unless absolute).
+
+---
+
+## 1. What ProxBox is
+
+ProxBox is a **self-contained proxy client** for a Linux server. It combines:
+
+- **mihomo** (Clash.Meta core, bundled binary) as the proxy engine;
+- one or more **subscription sources** (base64 `ss://` lists or Clash YAML),
+  downloaded by Python and cached locally;
+- **15 ready-made tasks**: each task = one mixed listener (SOCKS5 + HTTP) +
+  one SOCKS5-only listener + one mihomo proxy group;
+- **proxychains4** wrappers (`./px`, `./proxbox-cli run`, generated aliases);
+- **SOCKS5 environment wrappers** (`./sx`, generated aliases);
+- optional **Shadowsocks / any-protocol dedicated servers** owned by you;
+- **automatic source refresh** through a user cron job;
+- an isolated Python venv and zero global Python packages.
+
+The project is designed to be **relocatable** (anchored to its own folder) and
+**safe to remove** (see `uninstall.sh`).
+
+### Design goals
+
+1. Every task exposes a stable local port that never needs manual YAML edits.
+2. Dead public nodes are replaced automatically (`url-test` / `pick`).
+3. The user only edits `settings.yaml`; everything under `runtime/` is generated.
+4. The system `/etc/proxychains4.conf` is never touched (always `-f <project conf>`).
+5. Sources are refreshed automatically even when mihomo's Go TLS client cannot
+   reach Cloudflare.
+
+### Non-goals
+
+- Serving LAN clients by default (`allow-lan: false`; listeners bind loopback).
+- A GUI.
+- Guaranteeing that free public nodes are fast/stable — they are not.
+- Replacing proxychains4 limitations (static binaries / UDP).
+
+---
+
+## 2. Current deployment snapshot
+
+| Item | Value |
+|---|---|
+| Version | `1.0.1` (`proxbox/__init__.py`) |
+| Service mode | systemd unit `/etc/systemd/system/proxbox.service` (active) |
+| Unit user | the user that installed with sudo (currently `root`) |
+| mihomo binary | `bin/mihomo` — Mihomo Meta v1.19.34 linux amd64 |
+| Controller | `127.0.0.1:9090`, secret `proxbox-change-me` |
+| Subscription | `https://shadowmere.xyz/api/b64sub/` (plus dead mirror) |
+| Provider cache | `runtime/providers/shadowmere.yaml` (~300–310 nodes) |
+| Tasks | 15 (mixed ports `1081–1095`, socks ports `2081–2095`) |
+| Auto-update | user cron, every 30 minutes, log `logs/autoupdate.log` |
+| Python | project-local `venv/` (Python 3.14 in this snapshot) |
+
+Current tasks (also printed by `./proxbox-cli -h` and `./px -l`):
+
+| # | name | mixed | socks | strategy | filter (short) |
+|---|---|---|---|---|---|
+| 1 | `task1-eu` | 1081 | 2081 | url-test | EU countries |
+| 2 | `task2-fastest` | 1082 | 2082 | url-test | all nodes |
+| 3 | `task3-manual` | 1083 | 2083 | select | all nodes |
+| 4 | `task4-us` | 1084 | 2084 | url-test | United States |
+| 5 | `task5-japan` | 1085 | 2085 | url-test | Japan |
+| 6 | `task6-singapore` | 1086 | 2086 | url-test | Singapore |
+| 7 | `task7-uk` | 1087 | 2087 | url-test | United Kingdom |
+| 8 | `task8-germany` | 1088 | 2088 | url-test | Germany |
+| 9 | `task9-netherlands` | 1089 | 2089 | url-test | Netherlands |
+| 10 | `task10-canada` | 1090 | 2090 | url-test | Canada |
+| 11 | `task11-turkey` | 1091 | 2091 | url-test | Türkiye |
+| 12 | `task12-asia` | 1092 | 2092 | url-test | Asia |
+| 13 | `task13-rotate` | 1093 | 2093 | load-balance | all nodes |
+| 14 | `task14-eu-manual` | 1094 | 2094 | select | EU countries |
+| 15 | `task15-us-manual` | 1095 | 2095 | select | United States |
+
+---
+
+## 3. Architecture and data flow
+
+```
+settings.yaml
+    │  load_settings()  (merge defaults + validate)
+    ▼
+./proxbox-cli setup
+    ├── refresh_sources()        Python downloads each source (browser UA)
+    │      └── runtime/providers/<source>.yaml     (mihomo `proxies:` YAML)
+    └── generate_configs()
+           ├── runtime/config.yaml                 (mihomo config)
+           ├── runtime/proxychains/<task>.conf     (one per task)
+           ├── runtime/tasks.tsv                   (index/name/ports)
+           ├── runtime/aliases.sh                  (px1..pxN, sx1..sxN)
+           └── bin/aliases/pxN, bin/aliases/sxN    (executable wrappers)
+
+mihomo (systemd or background)
+    ├── proxy-providers: type=file -> runtime/providers/*.yaml
+    ├── proxy-groups: one per task (url-test/select/fallback/load-balance)
+    └── listeners:
+           mixed 127.0.0.1:<port>       -> group
+           socks 127.0.0.1:<socks_port>  -> group
+
+user command
+    ├── ./px <task> <cmd>  -> proxychains4 -f runtime/proxychains/<task>.conf
+    └── ./sx <task> <cmd>  -> ALL_PROXY/HTTP(S)_PROXY = socks5h://127.0.0.1:<socks>
+                                  │
+                                  ▼
+                            mihomo group -> selected Shadowsocks node -> internet
+
+cron (every N minutes)
+    └── ./proxbox-cli update
+           ├── refresh_sources() (rewrite provider YAML)
+           ├── PUT /providers/proxies/<name>   (reload file provider)
+           └── pick() for select groups        (fastest alive node)
+```
+
+Key property: **listeners are bound directly to a proxy group** via
+`listeners[].proxy`, so list traffic never goes through `rules`. `MATCH,DIRECT`
+exists only as a harmless fallback.
+
+---
+
+## 4. File map
+
+```
+proxbox/
+├── settings.yaml              ← the only normal edit point
+├── proxbox-cli                ← bash wrapper: runs the venv Python CLI
+├── px                         ← generic proxychains4 runner
+├── sx                         ← generic SOCKS5 env runner
+├── aliases.sh                 ← source it: px1..pxN / sx1..sxN in the shell
+├── start.sh / stop.sh / status.sh   ← shorthand for proxbox-cli start/stop/status
+├── install.sh                 ← full installer
+├── uninstall.sh               ← stop + remove unit + remove cron + delete folder
+├── requirements.txt           ← requests, PyYAML, PySocks (venv only)
+├── LICENSE                    ← MIT
+├── README.fa.md / README.en.md
+├── docs/
+│   ├── PROJECT.fa.md          ← this document (Persian twin)
+│   ├── PROJECT.en.md          ← this document
+│   ├── TUTORIAL.fa.md         ← step-by-step tutorial
+│   └── TUTORIAL.en.md
+├── proxbox/                   ← Python package (executed inside venv)
+│   ├── __init__.py            ← __version__, PROVIDER_NAME, SERVICE_NAME
+│   ├── paths.py               ← every absolute path used by the project
+│   ├── settings.py            ← defaults, merge, validation, source normalization
+│   ├── configgen.py           ← settings -> mihomo config, proxychains, aliases, tsv
+│   ├── fetcher.py             ← download/parse/cache sources into proxies YAML
+│   ├── controller.py          ← mihomo REST API client
+│   ├── tester.py              ← exit-IP / direct-IP checks
+│   └── cli.py                 ← argparse commands and command implementations
+├── templates/
+│   ├── proxychains.conf.tmpl  ← variables: ${CONF_PATH}, ${LISTEN}, ${PORT}
+│   └── proxbox.service.tmpl   ← variables: ${SERVICE_USER}, ${PROJECT_DIR}, ...
+├── bin/
+│   ├── mihomo                 ← bundled core (amd64; arm64 downloaded on install)
+│   ├── mihomo.sha256          ← sha256 used by install.sh
+│   └── aliases/               ← generated px1..pxN and sx1..sxN
+├── runtime/                   ← generated, do not edit
+│   ├── config.yaml
+│   ├── providers/<name>.yaml
+│   ├── proxychains/<task>.conf
+│   ├── tasks.tsv
+│   ├── aliases.sh
+│   ├── proxbox.service        ← generated unit copy (if installed as root)
+│   ├── mihomo.pid             ← background mode only
+│   └── cache.db               ← mihomo cache
+├── logs/
+│   ├── mihomo.log             ← background mode only (systemd -> journalctl)
+│   └── autoupdate.log         ← cron output
+└── venv/                      ← isolated Python environment
+```
+
+System-level artifacts created by the project:
+
+| Artifact | Created by | Removed by |
+|---|---|---|
+| apt package `proxychains4` | `install.sh` if missing | intentionally kept; `sudo apt purge proxychains4` |
+| `/etc/systemd/system/proxbox.service` | `install.sh` (root) | `uninstall.sh` |
+| user crontab entry `# proxbox-autoupdate` | `install.sh` / `proxbox-cli autoupdate --install` | `uninstall.sh` / `--remove` |
+
+Nothing else is written outside the project folder.
+
+---
+
+## 5. Install, start, stop, uninstall
+
+### Install
+
+```bash
+cd ~/proxbox
+./install.sh                    # full install (systemd if root, starts, tests, doctor)
+sudo ./install.sh               # also installs/enables the systemd unit
+```
+
+Flags:
+
+| Flag | Effect |
+|---|---|
+| `--no-systemd` | do not install the systemd unit |
+| `--no-start` | install only; do not start mihomo |
+| `--no-autoupdate` | do not install the refresh cron job |
+| `--force-download` | re-download the mihomo binary |
+
+The installer performs, in order:
+
+1. architecture check and sha256 verification of `bin/mihomo` (downloads
+   `mihomo-linux-<arch>-<ver>.gz` if needed);
+2. creation of the isolated `venv/` and `pip install -r requirements.txt` there;
+3. `apt install proxychains4` if missing;
+4. `./proxbox-cli setup` (downloads sources + generates `runtime/`);
+5. `./proxbox-cli autoupdate --install` (user cron job);
+6. systemd unit generation/installation (root only);
+7. start + smoke test + `doctor`.
+
+### Service management
+
+```bash
+./proxbox-cli start | stop | restart | status
+# systemd mode:
+sudo systemctl status proxbox
+sudo systemctl restart proxbox
+journalctl -u proxbox -e
+```
+
+`proxbox-cli start` detects the unit: if `/etc/systemd/system/proxbox.service`
+exists it uses `systemctl`, otherwise it starts `bin/mihomo -d runtime` in the
+background and writes `runtime/mihomo.pid`.
+
+After start it waits up to 30 s for **every mixed and socks port**, then runs
+the select-group auto-pick.
+
+### Uninstall
+
+```bash
+./uninstall.sh          # asks for confirmation
+./uninstall.sh --yes
+```
+
+It disables/removes the unit, stops background mihomo, removes the current
+user's autoupdate cron entry, then deletes the whole project folder.
+
+---
+
+## 6. `settings.yaml` — complete reference
+
+`settings.yaml` is the single source of truth. After any change:
+
+```bash
+./proxbox-cli setup && ./proxbox-cli restart
+```
+
+`settings.py` merges user values with `DEFAULTS` (shallow merge for dicts), then
+validates. Missing optional keys fall back to defaults.
+
+### 6.1 `subscription:` (single-source mode)
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `url` | str | `https://shadowmere.xyz/api/b64sub/` | source URL; base64 `ss://` list **or** Clash YAML |
+| `mirror_url` | str | `https://old.shadowmere.akiel.dev/api/b64sub` | fallback tried by `fetch_source` / `list-sources` / `doctor` |
+| `user_agent` | str | Chrome 126 UA | sent as UA; Cloudflare returns 403 without a browser-like UA |
+| `interval_seconds` | int | `1800` | refresh period; used by the cron step (see §9) |
+| `exclude_filter` | str | `""` (settings file uses `(?i)iran\|tehran`) | regex; matching node names are dropped |
+
+Important: the trailing slash in the current URL avoids a Cloudflare 301
+redirect and made downloads more reliable.
+
+### 6.2 `subscriptions:` (multi-source mode, optional)
+
+When non-empty, **this list replaces `subscription:` as the source list**.
+`subscription:` is still used to supply default `mirror_url`, `user_agent`,
+`interval_seconds` and `exclude_filter` for entries that omit them.
+
+```yaml
+subscriptions:
+  - name: shadowmere
+    url: "https://shadowmere.xyz/api/b64sub/"
+    interval_seconds: 1800
+    exclude_filter: "(?i)iran|tehran"
+  - name: second-source
+    url: "https://example.com/api/b64sub"
+    user_agent: "Mozilla/5.0 ..."      # optional
+    mirror_url: ""                     # optional
+    interval_seconds: 3600             # optional
+    exclude_filter: ""                 # optional
+```
+
+- `name` is sanitized (`[^A-Za-z0-9_.-]` → `_`) and must be unique; it becomes
+  the mihomo provider id and the cache file name `runtime/providers/<name>.yaml`.
+- Every provider is included by every task group (`include-all-providers: true`).
+- The cron step uses the **smallest** `interval_seconds` among all sources.
+
+### 6.3 `general:`
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `listen` | str | `127.0.0.1` | bind address for every listener; keep loopback for security |
+| `log_level` | str | `info` | `debug`, `info`, `warning`, `error`, `silent` |
+| `controller_host` | str | `127.0.0.1` | mihomo REST API host |
+| `controller_port` | int | `9090` | mihomo REST API port |
+| `controller_secret` | str | `proxbox-change-me` | Bearer token for the REST API; change it |
+| `health_check_url` | str | `https://www.gstatic.com/generate_204` | URL tested through each node |
+| `health_check_interval` | int | `300` | seconds between node health checks |
+
+### 6.4 `tasks:` — the core
+
+Each task produces:
+
+1. a `mixed` listener on `port` (SOCKS5 + HTTP);
+2. optionally a `socks` listener on `socks_port` (SOCKS5 only);
+3. a mihomo proxy group named after the task;
+4. `runtime/proxychains/<name>.conf`;
+5. aliases `pxN`/`sxN` and entries in `runtime/tasks.tsv`.
+
+| Field | Required | Type | Meaning |
+|---|---|---|---|
+| `name` | yes | str | unique; group + proxychains file + alias label |
+| `port` | yes | int 1024–65535 | mixed listener; unique across mixed+socks ports |
+| `socks_port` | no | int 1024–65535 | SOCKS5-only listener; unique across mixed+socks ports |
+| `strategy` | yes | enum | `url-test`, `select`, `fallback`, `load-balance` |
+| `filter` | no | str/regex | node-name filter, case-insensitive by convention; `""` = all |
+| `lb_strategy` | no | str | load-balance only: `round-robin` (default), `consistent-hashing`, `sticky-sessions` |
+
+Validation rules (`settings.py`):
+
+- at least one task is required;
+- `name`, `port`, `strategy` must exist;
+- port/socks_port must be integers in `1024–65535`;
+- all mixed and socks ports must be unique;
+- task names must be unique;
+- `strategy` must be one of the four values;
+- each `subscriptions` entry must have `url` and a unique `name`;
+- each `shadowsocks` entry must have `server`, `port`, `password`;
+- duplicate names across `static_proxies` + `shadowsocks` abort config generation.
+
+Example: add a Japan task on 1096/2096:
+
+```yaml
+  - name: task16-japan2
+    port: 1096
+    socks_port: 2096
+    strategy: url-test
+    filter: "(?i)japan|tokyo|osaka"
+```
+
+Then:
+
+```bash
+./proxbox-cli setup && ./proxbox-cli restart
+./px 16 curl -s https://api.ipify.org
+```
+
+### 6.5 `shadowsocks:` (optional shortcut for own servers)
+
+```yaml
+shadowsocks:
+  - name: my-ss-server
+    server: 1.2.3.4
+    port: 8388
+    cipher: chacha20-ietf-poly1305   # or aes-256-gcm
+    password: "STRONG-PASSWORD"
+    udp: true                         # default true
+```
+
+These become mihomo `type: ss` proxies named `my-ss-server`, are added to
+**every** task group (`proxies:` list), and can be selected manually:
+
+```bash
+./proxbox-cli list -v
+./proxbox-cli switch task3-manual my-ss-server
+```
+
+> The free subscription nodes are already Shadowsocks. mihomo is their local
+> `ss-client`; you do **not** need `shadowsocks-libev` on the server.
+
+### 6.6 `static_proxies:` (optional full mihomo dicts)
+
+Any protocol mihomo supports (`ss`, `vmess`, `vless`, `trojan`, `hysteria2`, …).
+Example:
+
+```yaml
+static_proxies:
+  - name: my-vless
+    type: vless
+    server: 5.6.7.8
+    port: 443
+    uuid: "00000000-0000-0000-0000-000000000000"
+    tls: true
+    servername: example.com
+```
+
+They are added to every group just like `shadowsocks` entries.
+
+---
+
+## 7. Ports, listeners and strategies
+
+### Mixed vs socks
+
+| Listener | Ports in this snapshot | Protocols | Best for |
+|---|---|---|---|
+| `mixed` | 1081–1095 | SOCKS5 + HTTP CONNECT | proxychains4 (`px`), `curl -x`, browsers |
+| `socks` | 2081–2095 | SOCKS5 (UDP enabled) | `sx`, `ALL_PROXY`, `curl --socks5-hostname` |
+
+Both bind `general.listen` (default `127.0.0.1`). mihomo listeners are configured
+with `proxy: <group>` so they are pinned to one group.
+
+### Strategies
+
+| strategy | Behavior | Manual switch? | Use case |
+|---|---|---|---|
+| `url-test` | picks the fastest **alive** node matching the filter; re-tests every `health_check_interval` | no | normal regional tasks |
+| `select` | keeps one chosen node until changed | yes (`switch`, `pick`) | you need a specific exit |
+| `fallback` | uses the first alive node in order | no | ordered preference lists |
+| `load-balance` | distributes new connections across nodes (`lb_strategy`) | no | many rotating exit IPs |
+
+`url-test` groups are lazy (`lazy: true`) and use a 100 ms tolerance. `fallback`
+and `load-balance` use the health-check URL/interval without tolerance/lazy.
+
+### Filters
+
+Filters are regexes applied to node names from the subscription. Examples in the
+current config:
+
+```yaml
+filter: "(?i)japan|tokyo|osaka|inzai"
+filter: "(?i)united states|usa|atlanta|reston|miami|chicago|los angeles|new york"
+filter: ""          # all nodes
+```
+
+A filter that matches nothing produces an empty group; mihomo then has no usable
+node for that task.
+
+---
+
+## 8. Sources, Shadowsocks and caching
+
+### Download path (why not mihomo HTTP?)
+
+mihomo's Go TLS client intermittently failed behind Cloudflare on this host
+(`TLS handshake timeout`), while Python/curl worked. Therefore:
+
+- `fetcher.refresh_sources()` downloads each source using `urllib` with the
+  configured browser UA (and mirror fallback);
+- the body is parsed into mihomo proxy dicts;
+- the result is written atomically to `runtime/providers/<name>.yaml` as a
+  Clash-style `proxies:` list;
+- `runtime/config.yaml` points every provider at that file with
+  `type: file`.
+
+This also keeps a **last-known-good cache**: if a refresh fails, the old file is
+kept.
+
+### Parsing
+
+`fetcher.body_to_proxies()` supports:
+
+1. **Clash YAML**: if the body parses as a dict with a `proxies` list, it is used
+   directly (any protocol).
+2. **base64/plain `ss://` list**: decoded and parsed as SIP002
+   (`ss://BASE64(method:password)@host:port#name`), converted to:
+   ```yaml
+   - name: ...
+     type: ss
+     server: ...
+     port: 8388
+     cipher: ...
+     password: ...
+     udp: true
+   ```
+
+`exclude_filter` is applied to node names. Duplicate names inside one provider
+are renamed with `-dupN` because mihomo dislikes duplicates.
+
+### Refresh behavior
+
+| Command | What it does |
+|---|---|
+| `./proxbox-cli setup` | refresh all sources (keeps old cache on failure) + regenerate everything |
+| `./proxbox-cli update` | refresh all sources + reload providers + auto-pick select groups |
+| `./proxbox-cli sources` | list source URL, interval, cache path, cached node count |
+| `./proxbox-cli list-sources` | fetch the first reachable source and print a node preview |
+
+`update` first tries `PUT /providers/proxies/<name>` (mihomo re-reads the local
+file; selections are preserved). If that fails it falls back to a full
+`PUT /configs?force=true&path=...` reload, which resets select groups; the
+following auto-pick repairs them.
+
+---
+
+## 9. Automatic refresh (cron)
+
+`./proxbox-cli autoupdate --install` adds a user crontab line:
+
+```
+*/30 * * * * cd ~/proxbox && flock -n $HOME/proxbox/runtime/autoupdate.lock \
+  $HOME/proxbox/proxbox-cli update >>$HOME/proxbox/logs/autoupdate.log 2>&1 # proxbox-autoupdate
+```
+
+- The `*/N` value is `min(interval_seconds of all sources) // 60`, capped at 59.
+- `flock -n` prevents overlapping runs.
+- The entry is installed for the user running the command (root if `sudo`).
+- Logs: `logs/autoupdate.log`.
+- Remove: `./proxbox-cli autoupdate --remove`.
+- Status: `./proxbox-cli autoupdate`.
+- Skip at install time: `./install.sh --no-autoupdate`.
+
+The cron job does not need root: it writes the provider YAML (owned by the
+project user) and calls the loopback REST API.
+
+---
+
+## 10. User-facing shortcuts
+
+### `./px` — proxychains4
+
+Resolution order for the first argument:
+
+1. exact file `runtime/proxychains/<key>.conf`;
+2. match in `runtime/tasks.tsv` by name, mixed port or socks port;
+3. numeric index (1-based) into the task table.
+
+Then it runs:
+
+```bash
+exec proxychains4 -f runtime/proxychains/<task>.conf <command...>
+```
+
+Examples:
+
+```bash
+./px -l
+./px 1 curl -s https://api.ipify.org
+./px 4 git clone https://github.com/org/repo.git
+./px task13-rotate wget https://example.com/file.zip
+./px 1085 ssh user@host
+```
+
+proxychains limitations (independent of ProxBox):
+
+1. only **dynamically linked** programs are intercepted; static Go binaries are not;
+2. no UDP; DNS is resolved through the proxy over TCP (`proxy_dns`);
+3. prefer a program's native proxy option when available.
+
+### `./sx` — SOCKS5 environment
+
+Same argument resolution. It reads the mixed and socks columns from
+`runtime/tasks.tsv`, uses the socks port when it is reachable (otherwise falls
+back to the mixed port), then exports:
+
+```bash
+ALL_PROXY=socks5h://127.0.0.1:<port>
+HTTP_PROXY=socks5h://127.0.0.1:<port>
+HTTPS_PROXY=socks5h://127.0.0.1:<port>
+SOCKS_PROXY=socks5h://127.0.0.1:<port>
+NO_PROXY=localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+```
+
+and `exec`s the command. Use it for static binaries and `*_PROXY`-aware tools.
+
+### `aliases.sh` and generated wrappers
+
+```bash
+source ./aliases.sh
+```
+
+defines `px1..px15`, `sx1..sx15`, `px`, `sx`, `pxip`, `pxlist`, and prepends
+`bin/aliases` and the project root to `PATH`. Generated functions:
+
+```bash
+px5()  { "$PROXBOX_ROOT/px" 'task5-japan' "$@"; }
+sx5()  { "$PROXBOX_ROOT/sx" 'task5-japan' "$@"; }
+```
+
+`bin/aliases/pxN` and `bin/aliases/sxN` are standalone executable wrappers that
+compute the project root from their own location, so they work from any cwd.
+
+### Direct SOCKS / HTTP examples
+
+```bash
+curl --socks5-hostname 127.0.0.1:2081 https://api.ipify.org
+curl -x socks5h://127.0.0.1:2081 https://api.ipify.org
+curl -x http://127.0.0.1:1081 https://api.ipify.org
+git -c http.proxy=socks5h://127.0.0.1:2081 clone https://github.com/org/repo.git
+```
+
+---
+
+## 11. CLI command reference
+
+Run `./proxbox-cli -h` for the full built-in guide (it includes the dynamic task
+table and the complete settings reference). Per-command details:
+`./proxbox-cli <command> -h`.
+
+| Command | Arguments | Behavior |
+|---|---|---|
+| `setup` | — | refresh sources + regenerate runtime files |
+| `start` | — | start mihomo, wait for ports, auto-pick select groups |
+| `stop` | — | stop mihomo |
+| `restart` | — | stop + start |
+| `status` | — | service mode, binary, every mixed/socks port state |
+| `list` | `-v` | groups, current node, node count; `-v` lists every node |
+| `switch` | `<group> <node>` | manual switch in a `select` group |
+| `pick` | `[task] [--regex R]` | fastest alive node; triggers a group delay test if history is empty |
+| `update` | — | refresh sources, reload providers, auto-pick |
+| `autoupdate` | `--install` / `--remove` | manage the cron job (no flag = status) |
+| `sources` | — | sources, intervals, cache files, node counts |
+| `test` | `--skip-direct` | exit IP per task + direct IP (2 attempts per URL) |
+| `run` | `<task> -- <cmd...>` | proxychains4 for one task (name/port/index) |
+| `list-sources` | — | fetch first source and preview node names |
+| `doctor` | — | full health check; exit 1 on critical failures |
+| `where` | — | print important paths |
+
+Global options: `-h/--help`, `--version`, `--settings <path>`.
+
+Exit behavior: `doctor`, `test`-independent checks, `switch`, `pick`, `update`
+print `[OK]/[!!]/[XX]` and exit non-zero on failure. `run` `exec`s the target, so
+its exit code is the target's.
+
+---
+
+## 12. Generated runtime formats
+
+### `runtime/config.yaml`
+
+Top-level keys produced by `configgen.build_mihomo_config()`:
+
+```yaml
+mode: rule
+log-level: info
+allow-lan: false
+external-controller: 127.0.0.1:9090
+secret: proxbox-change-me
+proxy-providers:
+  shadowmere:
+    type: file
+    path: /abs/path/runtime/providers/shadowmere.yaml
+    health-check: {enable: true, url: ..., interval: 300, lazy: true, expected-status: 204}
+proxy-groups:
+  - name: task1-eu
+    include-all-providers: true
+    filter: "(?i)..."
+    type: url-test
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 100
+    lazy: true
+  # select / fallback / load-balance variants
+listeners:
+  - {name: in-task1-eu,   type: mixed, listen: 127.0.0.1, port: 1081, proxy: task1-eu}
+  - {name: socks-task1-eu, type: socks, listen: 127.0.0.1, port: 2081, proxy: task1-eu, udp: true}
+rules: [MATCH,DIRECT]
+# proxies: [...]  (only if static_proxies/shadowsocks are configured)
+```
+
+If `static_proxies`/`shadowsocks` exist, their names are added to every group's
+`proxies:` list; `include-all-providers: true` adds subscription nodes.
+
+### `runtime/providers/<name>.yaml`
+
+```yaml
+proxies:
+- name: 🇩🇪 Frankfurt am Main, HE, Germany
+  type: ss
+  server: 1.2.3.4
+  port: 8388
+  cipher: aes-256-gcm
+  password: "..."
+  udp: true
+```
+
+### `runtime/proxychains/<task>.conf`
+
+Generated from `templates/proxychains.conf.tmpl`:
+
+```
+strict_chain
+proxy_dns
+quiet_mode
+remote_dns_subnet 224
+tcp_read_time_out 15000
+tcp_connect_time_out 8000
+localnet 127.0.0.0/255.0.0.0
+localnet 10.0.0.0/255.0.0.0
+localnet 172.16.0.0/255.240.0.0
+localnet 192.168.0.0/255.255.0.0
+[ProxyList]
+socks5 127.0.0.1 <mixed port>
+```
+
+`localnet` lines are important: they keep loopback/LAN traffic (e.g. the CLI
+talking to the local mihomo API) out of the tunnel.
+
+### `runtime/tasks.tsv`
+
+```
+name	port	socks_port
+task1-eu	1081	2081
+...
+```
+
+Used by `px`/`sx` and by `-h`.
+
+### `runtime/aliases.sh` and `bin/aliases/*`
+
+Regenerated on every `setup`. Old generated wrappers are deleted first; other
+files in `bin/` are untouched.
+
+---
+
+## 13. Python module reference (for development)
+
+### `paths.py`
+
+Absolute anchors derived from `__file__`:
+
+`PROJECT_ROOT`, `SETTINGS_FILE`, `TEMPLATES_DIR`, `PROXYCHAINS_TMPL`,
+`SERVICE_TMPL`, `BIN_DIR`, `MIHOMO_BIN`, `MIHOMO_SHA256`, `RUNTIME_DIR`,
+`CONFIG_FILE`, `PROXYCHAINS_DIR`, `PROVIDERS_DIR`, `MIHOMO_PID`, `LOGS_DIR`,
+`MIHOMO_LOG`, `ALIASES_DIR`, `TASKS_FILE`, `ALIASES_SH`, `SERVICE_NAME`,
+`SERVICE_FILE`, `ensure_dirs()`.
+
+Add a new generated file here first, then use it in `configgen.py`.
+
+### `settings.py`
+
+- `DEFAULTS` — complete defaults.
+- `load_settings(path=None)` — YAML read, shallow merge, validation.
+- `subscription_sources(s)` — normalized list of source dicts; old
+  `subscription:` is turned into a one-element list named `shadowmere`.
+- `SettingsError` — user-facing validation errors.
+
+### `configgen.py`
+
+- `build_static_proxies(s)` — merges `static_proxies` + `shadowsocks`.
+- `build_mihomo_config(s)` — produces the mihomo dict.
+- `_write_aliases(s)` — `runtime/aliases.sh` + `bin/aliases/pxN,sxN`.
+- `_write_tasks_tsv(s)` — task table.
+- `generate_configs(settings_path=None)` — writes config, proxychains files,
+  task table, aliases; creates empty provider files when missing.
+
+### `fetcher.py`
+
+- `fetch_text(url, user_agent)` — browser-UA GET.
+- `fetch_source(src)` — main URL then mirror.
+- `fetch_subscription(settings)` — first reachable source.
+- `decode_subscription(body)` — base64/plain → `ss://` lines.
+- `parse_ss_uri(uri)` — SIP002 parser.
+- `body_to_proxies(body, exclude_filter)` — Clash YAML or SS list → proxy dicts.
+- `write_provider_file(name, proxies)` — atomic YAML write.
+- `refresh_sources(settings)` — download all, keep old cache on failure.
+- `source_summary(settings)` — stats for `list-sources`/`doctor`.
+
+### `controller.py`
+
+Thin `urllib` client. Methods:
+
+| Method | Endpoint |
+|---|---|
+| `proxies()` | `GET /proxies` |
+| `group(name)` | from `/proxies` |
+| `switch(group, node)` | `PUT /proxies/<group>` body `{"name": node}` |
+| `providers()` | `GET /providers/proxies` |
+| `provider_info(name)` | `GET /providers/proxies/<name>` |
+| `update_provider(name)` | `PUT /providers/proxies/<name>` (60 s timeout) |
+| `update_all_providers()` | updates all except built-in `default` |
+| `reload_config(path)` | `PUT /configs?force=true&path=...` body `{"path": path}` |
+| `group_delay(group, url, timeout)` | `GET /group/<group>/delay?url=...&timeout=...` |
+
+Errors (HTTP error, unreachable, timeout) become `ControllerError`.
+
+### `tester.py`
+
+- `exit_ip(port, listen, timeout=20)` — `requests` through
+  `socks5h://listen:port`, tries `https://api.ipify.org` then
+  `https://checkip.amazonaws.com`, two attempts each.
+- `direct_ip()` — direct `checkip.amazonaws.com`.
+
+### `cli.py`
+
+- `build_parser()` builds argparse; `_help_epilog()` embeds the dynamic task
+  table and the full settings reference into `-h`.
+- Each command is a `cmd_*` function; parser wiring is at the bottom.
+- `main()` catches `SettingsError` and `KeyboardInterrupt`.
+
+To add a command:
+
+1. implement `cmd_foo(args)`;
+2. register it in `build_parser()` with `help`, `description`, args and
+   `set_defaults(func=cmd_foo)`;
+3. document it in `-h`, both `PROJECT.*.md` files and the tutorial docs.
+
+---
+
+## 14. mihomo REST API details used by ProxBox
+
+All requests send `Authorization: Bearer <controller_secret>`.
+
+- List groups/proxies: `GET /proxies`
+- Switch selector: `PUT /proxies/{group}` with JSON `{"name": "<node>"}`
+- List providers: `GET /providers/proxies`
+- Provider details (nodes, `alive`, `history`): `GET /providers/proxies/{name}`
+- Reload a provider (file provider re-reads disk):
+  `PUT /providers/proxies/{name}`
+- Test every node in a group:
+  `GET /group/{group}/delay?url=<urlencoded>&timeout=5000`
+- Reload config from disk:
+  `PUT /configs?force=true&path=<absolute path>` with `{"path": "<absolute path>"}`
+
+The controller listens only on loopback by default.
+
+---
+
+## 15. Extension recipes
+
+### 15.1 Add a task / region
+
+1. Edit `settings.yaml` under `tasks:`;
+2. pick unique `port` and `socks_port`;
+3. choose `strategy` and `filter`;
+4. run `./proxbox-cli setup && ./proxbox-cli restart`;
+5. verify: `./px <index> curl -s https://api.ipify.org`.
+
+### 15.2 Add a SOCKS-only listener to an existing task
+
+Add `socks_port: <free port>` and re-run setup/restart. `sx` will
+automatically use it; `px` continues to use the mixed port.
+
+### 15.3 Add your own Shadowsocks server
+
+Fill `shadowsocks:` (see §6.5), then:
+
+```bash
+./proxbox-cli setup && ./proxbox-cli restart
+./proxbox-cli list -v
+./proxbox-cli switch task3-manual my-ss-server
+```
+
+### 15.4 Add another protocol (VMess/VLESS/Trojan/Hysteria2)
+
+Use `static_proxies:` with the full mihomo proxy dict. It appears in every group.
+
+### 15.5 Add a second subscription source
+
+Uncomment/complete `subscriptions:` (see §6.2), then:
+
+```bash
+./proxbox-cli setup
+./proxbox-cli update
+./proxbox-cli sources
+```
+
+Each source gets its own cache file. The cron interval becomes the smallest
+configured interval.
+
+### 15.6 Change ports / remove a task
+
+Change/remove the block in `settings.yaml`, then `setup && restart`. Regenerate
+aliases automatically; old `runtime/proxychains/*.conf` files are not deleted by
+`setup` (harmless), but `runtime/tasks.tsv` and aliases reflect the new set.
+
+### 15.7 Change the API secret
+
+Edit `general.controller_secret`, then `setup && restart`. No other file needs
+changes; the CLI reads the same settings file.
+
+### 15.8 Update the mihomo binary
+
+```bash
+./proxbox-cli stop
+# download mihomo-linux-amd64-<ver>.gz from GitHub releases
+gunzip -cf mihomo.gz > bin/mihomo && chmod +x bin/mihomo
+sha256sum bin/mihomo | awk '{print $1}' > bin/mihomo.sha256
+./proxbox-cli start
+```
+
+or `./install.sh --force-download`.
+
+### 15.9 Add a new generated artifact
+
+Add the path in `paths.py`; write it from `generate_configs()` in
+`configgen.py`; mention it in `-h`, docs and uninstall expectations (the folder
+is deleted wholesale).
+
+### 15.10 Change health-check behavior
+
+Adjust `general.health_check_url` / `health_check_interval`. For `url-test`
+groups, `tolerance` (100 ms) and `lazy: true` are set in `configgen.py`; modify
+that function if you need different tuning.
+
+---
+
+## 16. Testing and troubleshooting runbook
+
+### Normal verification
+
+```bash
+./proxbox-cli status
+./proxbox-cli list
+./proxbox-cli test
+./proxbox-cli doctor
+./proxbox-cli sources
+./proxbox-cli autoupdate
+./px 1 curl -s https://api.ipify.org
+./sx 1 curl -s https://api.ipify.org
+```
+
+### Common problems
+
+| Symptom | Cause / fix |
+|---|---|
+| `error: no valid proxy found in config` from proxychains | you ran `proxychains4` without `-f`; use `./px` or pass the project config |
+| ports not listening | `./proxbox-cli status`; `journalctl -u proxbox -e` or `logs/mihomo.log`; check YAML/ports |
+| all tests FAILED | the server may be blocked for public nodes; change filters, or use `static_proxies` |
+| a `select` task fails with TLS EOF / timeout | its chosen node died: `./proxbox-cli pick <task>` |
+| `test` shows a few FAILED | normal for free nodes; retry; url-test rotates after health checks |
+| provider has 0 nodes | `./proxbox-cli update`; if download fails, old cache is kept; check network/Cloudflare |
+| `doctor`: subscription unreachable | check `subscription.url`/`user_agent`; try `list-sources` |
+| provider reload fails (`503`, timeout) | `update` falls back to a full config reload; check `journalctl` |
+| `sx`: unknown task | `./px -l` / `./sx -l`; run `setup` after editing tasks |
+| `sx` uses mixed instead of socks | the socks port is not listening yet; restart or wait for start |
+| systemd service fails | `journalctl -u proxbox -e`; moving the folder requires reinstall |
+| autoupdate not running | `./proxbox-cli autoupdate`; `logs/autoupdate.log`; cron active? |
+| static Go tool ignores proxy | use `sx` or the tool's native `--proxy` |
+| UDP-based app fails | proxychains has no UDP; use native SOCKS5 via `sx` |
+
+### Logs
+
+- systemd: `journalctl -u proxbox -e` / `journalctl -u proxbox -f`
+- background mode: `logs/mihomo.log`
+- auto-refresh: `logs/autoupdate.log`
+
+---
+
+## 17. Security and limitations
+
+- Subscription nodes are **public**: the node operator can see/log traffic.
+  Never send passwords, banking or sensitive logins through them. Use
+  `shadowsocks:`/`static_proxies:` with your own server for sensitive work.
+- All listeners bind `127.0.0.1` by default. Do not set `allow-lan`/`0.0.0.0`
+  unless you understand firewalling.
+- Change `controller_secret`.
+- The REST API is loopback-only but still authenticated.
+- proxychains4 cannot proxy static binaries and has no UDP.
+- Free nodes die constantly; `url-test` + `pick` + periodic refresh mitigate it.
+- The mirror URL in this snapshot is unreliable; the main URL works.
+- The cron interval is capped at 59 minutes even if you configure longer
+  intervals (a cron `*/N` limitation); run `update` manually for longer periods
+  or change the cron expression.
+
+---
+
+## 18. Backup, upgrade and rollback
+
+- Backup: copy `settings.yaml` + `docs/` + `bin/mihomo.sha256` (or the whole
+  folder). `runtime/` is regenerable; `venv/` is disposable.
+- Upgrade code: replace `proxbox/`, `templates/`, `px`, `sx`, `aliases.sh`,
+  `proxbox-cli`, `install.sh`, `uninstall.sh`; run `./proxbox-cli setup` and
+  restart. Keep `settings.yaml`.
+- Rollback: restore the previous folder and run `setup && restart`.
+- Moving the folder: the systemd unit contains absolute paths. Run
+  `sudo ./uninstall.sh --yes` in the old location (or remove the unit manually)
+  and `sudo ./install.sh` in the new one.
+
+---
+
+## 19. Quick command cheat-sheet
+
+```bash
+# lifecycle
+./proxbox-cli setup && ./proxbox-cli restart
+./proxbox-cli status / list / test / doctor
+./proxbox-cli sources / update / autoupdate
+
+# pick live nodes
+./proxbox-cli pick
+./proxbox-cli pick task15-us-manual
+
+# use
+./px 1 curl -s https://api.ipify.org
+./sx 1 curl -s https://api.ipify.org
+./px 13 curl -s https://api.ipify.org     # rotating exit IPs
+source ./aliases.sh && px5 curl -s https://api.ipify.org
+
+# direct SOCKS / HTTP
+curl --socks5-hostname 127.0.0.1:2085 https://api.ipify.org
+curl -x http://127.0.0.1:1085 https://api.ipify.org
+
+# extend
+#   edit settings.yaml -> tasks / subscriptions / shadowsocks / static_proxies
+#   ./proxbox-cli setup && ./proxbox-cli restart
+```
+
+---
+
+*End of `docs/PROJECT.en.md`. See `docs/PROJECT.fa.md` for the Persian version.*

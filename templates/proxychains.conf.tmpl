@@ -1,0 +1,20 @@
+# ProxBox generated proxychains config — DO NOT EDIT BY HAND.
+# Source of truth: settings.yaml  →  regenerate with: ./proxbox-cli setup
+# Usage: proxychains4 -f ${CONF_PATH} <your command>
+
+strict_chain
+proxy_dns
+quiet_mode
+remote_dns_subnet 224
+tcp_read_time_out 15000
+tcp_connect_time_out 8000
+
+# Local / private traffic must bypass the proxy. This is critical for tools
+# that talk to their own local server (e.g. OpenCode TUI <-> local daemon).
+localnet 127.0.0.0/255.0.0.0
+localnet 10.0.0.0/255.0.0.0
+localnet 172.16.0.0/255.240.0.0
+localnet 192.168.0.0/255.255.0.0
+
+[ProxyList]
+socks5 ${LISTEN} ${PORT}

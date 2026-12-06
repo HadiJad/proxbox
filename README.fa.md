@@ -1,0 +1,450 @@
+# ProxBox — کلاینت پروکسی ایزوله برای سرور اوبونتوی command-base
+
+مجموعه‌ای خودکفا و ایزوله از **mihomo** (هسته Clash.Meta، متن‌باز و رایگان) با
+**اشتراک سایتمر** که هر ساعت خودکار به‌روزرسانی می‌شود، به‌همراه کانفیگ‌های آماده‌ی
+**proxychains4** برای هر وظیفه (task).
+
+> نسخه: 1.0.0 — باینری همراه: mihomo v1.19.34 (linux amd64؛ برای arm64 در زمان نصب دانلود می‌شود)
+
+---
+
+## ۱) معماری در یک نگاه
+
+```
+                 ┌── proxychains4 -f runtime/proxychains/task1-eu.conf      ──► پورت 1081 ──► گروه task1-eu (سریع‌ترین نود EU)
+هر کار/برنامه ───┼── proxychains4 -f runtime/proxychains/task2-fastest.conf ──► پورت 1082 ──► گروه task2-fastest (سریع‌ترین نود کل لیست)
+                 └── proxychains4 -f runtime/proxychains/task3-manual.conf  ──► پورت 1083 ──► گروه task3-manual (انتخاب دستی)
+
+                                                              mihomo (باینری داخل پروژه)
+                                                                        │
+                                                                        ▼
+                                          اشتراک سایتمر (b64sub) — هر ۱ ساعت خودکار آپدیت + health-check هر ۱۰ دقیقه
+```
+
+- mihomo روی پورت‌های `127.0.0.1` گوش می‌دهد (فقط لوکال — امن).
+- هر پورت با فیلد `proxy:` مستقیماً به یک گروه گره خورده و از rules عبور نمی‌کند.
+- گروه‌های `url-test` همیشه **سریع‌ترین نود سالم** را انتخاب می‌کنند؛ نود که بمرد، خودکار جایش را نود بعدی می‌گیرد. یعنی دیگر هیچ‌وقت نیازی به ویرایش دستی JSON/YAML نداری.
+
+## ۲) وعده‌ی ایزوله‌بودن (چیزی به سرور شما لطمه نمی‌زند)
+
+| موضوع | توضیح |
+|---|---|
+| محیط پایتون | همه‌ی ابزارهای پایتون فقط داخل `venv/` خود پروژه اجرا می‌شوند؛ هیچ پکیجی به پایتون سیستم اضافه نمی‌شود (بدون `pip install` سراسری و بدون `--break-system-packages`) |
+| باینری mihomo | داخل `bin/` خود پروژه است؛ چیزی در `/usr/bin` یا `/usr/local/bin` کپی نمی‌شود |
+| کانفیگ‌های proxychains4 | داخل `runtime/proxychains/` با فلگ `-f` استفاده می‌شوند؛ فایل `/etc/proxychains4.conf` سیستم **دست نمی‌خورد** |
+| تغییرات سیستم‌سطح (فقط این‌ها) | ۱) پکیج apt سیستمی `proxychains4` اگر نبود نصب می‌شود ۲) اگر `install.sh` را با root/sudo اجرا کنید، فایل واحد `/etc/systemd/system/proxbox.service` ساخته می‌شود (با `uninstall.sh` حذف می‌شود) |
+| فایروال | نیازی به باز کردن هیچ پورتی نیست؛ همه‌چیز روی loopback است |
+
+## ۳) پیش‌نیازها
+
+- Ubuntu Server 20.04+ یا هر Debian‌مشابه (فقط command-line)
+- `python3` (حداقل 3.8) + پکیج `python3-venv` (در صورت نبود، install.sh خودش با sudo نصب می‌کند)
+- دسترسی اینترنت
+
+## ۴) نصب صفر تا صد
+
+```bash
+tar xzf proxbox-1.0.0.tar.gz
+cd proxbox
+./install.sh
+```
+
+تمام! `install.sh` به‌ترتیب این کارها را انجام می‌دهد: اعتبارسنجی sha256 باینری همراه → ساخت venv ایزوله → نصب دپندنس‌ها → نصب `proxychains4` در صورت نبود → تولید کانفیگ‌ها → نصب سرویس systemd (فقط اگر root باشید) → اجرا → تست خروجی → doctor.
+
+**فلگ‌های اختیاری:**
+
+| فلگ | کار |
+|---|---|
+| `--no-systemd` | سرویس systemd نصب نشود (اجرای دستی با `./start.sh`) |
+| `--no-start` | فقط نصب؛ سرویس را خودت بعداً استارت کن |
+| `--no-autoupdate` | کران‌جاب آپدیت خودکار منابع نصب نشود |
+| `--force-download` | باینری mihomo را دوباره دانلود کن |
+
+اگر بدون sudo اجرا کنید: systemd نصب نمی‌شود و `install.sh` فقط می‌گوید چطور با `./start.sh` اجرا کنید. اگر با `sudo ./install.sh` اجرا کنید، سرویس با ریبوت هم خودکار بالا می‌آید.
+
+## ۵) شروع سریع — ۵ فرمان اول
+
+```bash
+./proxbox-cli status        # وضعیت سرویس و پورت‌ها
+./proxbox-cli list          # گروه‌ها + نود فعلی هر گروه
+./proxbox-cli test          # IP خروجی هر پورت در برابر IP واقعی سرور
+./proxbox-cli doctor        # چک کامل سلامت محیط و زنجیره
+proxychains4 -f runtime/proxychains/task1-eu.conf curl -s https://api.ipify.org
+```
+
+**میان‌برهای آماده (بدون حفظ‌کردن مسیر):**
+
+```bash
+./px -l                     # لیست ۱۵ task و پورت‌ها
+./px 1 curl -s https://api.ipify.org     # proxychains4 روی task اول
+./sx 2 curl -s https://api.ipify.org     # مسیر SOCKS5 روی task دوم
+source ./aliases.sh         # بارگذاری px1..px15 / sx1..sx15 در همین شل
+px5 curl -s https://api.ipify.org
+```
+
+## ۶) هر فایل این پروژه چه‌کار می‌کند؟
+
+```
+proxbox/
+├── install.sh                 ← نصب کامل خودکار (بخش ۴ را ببینید)
+├── uninstall.sh               ← حذف کامل: توقف سرویس + پاک‌سازی کل پوشه (فلگ --yes برای بدون سوال)
+├── proxbox-cli                ← ورپر bash؛ CLI مدیریت را داخل venv ایزوله اجرا می‌کند
+├── px / sx                    ← اجرای هر فرمان از مسیر proxychains4 / SOCKS5
+├── aliases.sh                 ← source کن تا px1..px15 و sx1..sx15 داشته باشی
+├── start.sh / stop.sh / status.sh ← میان‌برهای همان CLI (./start.sh == ./proxbox-cli start)
+├── settings.yaml              ← ⭐ تنها فایلی که معمولاً ویرایش می‌کنید (مرجع کامل: بخش ۸)
+├── requirements.txt           ← دپندنس‌های پایتون که فقط در venv نصب می‌شوند
+├── LICENSE                    ← مجوز MIT
+├── README.fa.md / README.en.md ← همین مستندات (فارسی/انگلیسی)
+├── docs/
+│   ├── PROJECT.fa.md          ← مرجع کامل پروژه (معماری، تنظیمات، توسعه، عیب‌یابی)
+│   ├── PROJECT.en.md          ← same complete reference (English)
+│   ├── TUTORIAL.fa.md         ← آموزش صفر تا صد قدم‌به‌قدم (فارسی)
+│   └── TUTORIAL.en.md         ← same tutorial (English)
+├── proxbox/                   ← پکیج پایتون مدیریت (داخل venv اجرا می‌شود)
+│   ├── __init__.py            ← نسخه پروژه و ثابت‌ها (نام provider و سرویس)
+│   ├── paths.py               ← همه‌ی مسیرهای پروژه این‌جا مرکزی شده‌اند؛ اگر ساختار پوشه‌ها را عوض کنید فقط همین فایل را تغییر دهید
+│   ├── settings.py            ← خواندن و اعتبارسنجی settings.yaml (ادغام با پیش‌فرض‌ها، چک پورت/استراتژی تکراری)
+│   ├── configgen.py           ← قلب تولید کانفیگ: settings.yaml را به runtime/config.yaml (قالب mihomo) و کانفیگ‌های proxychains تبدیل می‌کند
+│   ├── fetcher.py             ← دانلود subscription سایتمر (با UA مرورگر)، decode base64 و پارس ss:// ها
+│   ├── controller.py          ← کلاینت REST برای external-controller mihomo (list/switch/update)
+│   ├── tester.py              ← تست IP خروجی از مسیر SOCKS هر پورت + IP مستقیم سرور
+│   └── cli.py                 ← تعریف فرمان‌های CLI و منطق start/stop و doctor
+├── bin/
+│   ├── mihomo                 ← باینری mihomo v1.19.34 (amd64، همراه بسته)
+│   ├── mihomo.sha256          ← هش باینری برای اعتبارسنجی در install.sh
+│   └── aliases/               ← اجرایی‌های تولیدشده px1..px15 و sx1..sx15
+├── templates/
+│   ├── proxychains.conf.tmpl  ← قالب کانفیگ proxychains (متغیرهای ${LISTEN} و ${PORT})
+│   └── proxbox.service.tmpl   ← قالب unit سیستم‌دی (${SERVICE_USER}، ${PROJECT_DIR}، ...)
+├── runtime/                   ← ⚙️ تولیدشده — دستی ویرایش نکنید
+│   ├── config.yaml            ← کانفیگ نهایی mihomo (خروجی configgen)
+│   ├── providers/*.yaml       ← کش محلی هر منبع اشتراک (ss:// → proxies)
+│   ├── proxychains/*.conf     ← یک کانفیگ آماده برای هر task
+│   ├── tasks.tsv / aliases.sh ← جدول پورت‌ها و توابع شل
+│   └── mihomo.pid / cache.db  ← فایل‌های اجرایی mihomo
+└── logs/
+    ├── mihomo.log             ← لاگ mihomo (با ./proxbox-cli status مسیرش چاپ می‌شود)
+    └── autoupdate.log         ← لاگ کران‌جاب آپدیت خودکار منابع
+```
+
+## ۷) مرجع فرمان‌های CLI
+
+| فرمان | کار |
+|---|---|
+| `./proxbox-cli setup` | بازتولید همه‌ی فایل‌های runtime از settings.yaml (بعد از هر تغییر settings اجرا کنید) |
+| `./proxbox-cli start` | اجرای mihomo (اگر unit systemd نصب باشد از آن استفاده می‌کند، وگرنه background + pid) |
+| `./proxbox-cli stop` | توقف |
+| `./proxbox-cli restart` | ری‌استارت |
+| `./proxbox-cli status` | وضعیت سرویس/پورت‌ها/مسیر لاگ |
+| `./proxbox-cli list` | گروه‌ها + نود فعلی هر گروه |
+| `./proxbox-cli list -v` | نام تک‌تک نودهای هر گروه |
+| `./proxbox-cli switch task3-manual "NODE-NAME"` | انتخاب دستی نود در گروه select |
+| `./proxbox-cli update` | دانلود فوری همه‌ی منابع + رفرش پروکسی‌های mihomo |
+| `./proxbox-cli autoupdate --install` | نصب کران‌جاب آپدیت خودکار (پیش‌فرض: هر ۳۰ دقیقه) |
+| `./proxbox-cli autoupdate --remove` | حذف کران‌جاب آپدیت خودکار |
+| `./proxbox-cli sources` | لیست منابع + بازه‌ی آپدیت + تعداد نود کش‌شده |
+| `./proxbox-cli test` | IP خروجی هر پورت در برابر IP مستقیم |
+| `./proxbox-cli run task1-eu -- curl https://...` | اجرای هر فرمان از مسیر proxychains4 همان task |
+| `./proxbox-cli pick [task]` | انتخاب خودکار سریع‌ترین نود **زنده** برای گروه‌های select |
+| `./proxbox-cli list-sources` | پیش‌نمایش محتوای فعلی subscription (تعداد و کشور نودها) |
+| `./proxbox-cli doctor` | چک سلامت کامل (python، باینری، پورت‌ها، API، اشتراک، proxychains، مسیر پروکسی) |
+| `./proxbox-cli where` | چاپ مسیرهای مهم پروژه |
+
+## ۸) مرجع settings.yaml (تک‌تک فیلدها)
+
+### بخش `subscription`
+| فیلد | معنی |
+|---|---|
+| `url` | آدرس اشتراک. پیش‌فرض سایتمر: `https://shadowmere.xyz/api/b64sub`. هر subscription سازگار با clash/base64 دیگری (v2ray، کلیش و ...) را می‌توانید بگذارید |
+| `mirror_url` | آینه پشتیبان؛ در `doctor` و `list-sources` اگر آدرس اصلی نشد امتحان می‌شود |
+| `user_agent` | ⚠️ حیاتی: سایتمر پشت Cloudflare است؛ باید UA شبیه مرورگر باشد وگرنه 403 می‌گیرید |
+| `interval_seconds` | فاصله‌ی آپدیت خودکار اشتراک در mihomo (پیش‌فرض 3600 = هر ساعت) |
+| `exclude_filter` | regex اسم نودهایی که حذف شوند؛ پیش‌فرض نودهای ایران. خالی بگذارید تا همه بمانند |
+
+### بخش `general`
+| فیلد | معنی |
+|---|---|
+| `listen` | آدرس گوش‌دادن پورت‌ها؛ فقط `127.0.0.1` بگذارید مگر اینکه هدف و فایروالِ واضحی داشته باشید |
+| `log_level` | سطح لاگ mihomo: `debug/info/warning/error/silent` |
+| `controller_host` / `controller_port` | آدرس REST API داخلی mihomo (برای list/switch/update) |
+| `controller_secret` | رمز API — حتماً عوضش کنید |
+| `health_check_url` | آدرس تست سلامت/تاخیر (از **داخل** نود تست می‌شود، پس مسدودبودنش در ایران مهم نیست) |
+| `health_check_interval` | فاصله‌ی تست سلامت نودها (ثانیه) |
+
+### بخش `tasks` — قلب شخصی‌سازی
+هر task سه چیز می‌سازد: پورت محلی + گروه نود + کانفیگ proxychains.
+
+| فیلد | معنی |
+|---|---|
+| `name` | اسم گروه/کانفیگ؛ نام فایل proxychains هم می‌شود: `runtime/proxychains/<name>.conf` |
+| `port` | پورت محلی SOCKS5+HTTP (۱۰۲۴ تا ۶۵۵۳۵، تکراری نباشد) |
+| `strategy` | `url-test` = خودکار سریع‌ترین نود سالم؛ `select` = انتخاب دستی با `switch` |
+| `filter` | regex روی اسم نودها (کشور/شهر)؛ خالی = همه‌ی نودها |
+
+### بخش `static_proxies`
+سرورهای اختصاصی خودتان (مثلاً Shadowsocks سروری که خودتان ساخته‌اید). این‌ها داخل همه‌ی گروه‌های `select` ظاهر می‌شوند تا با `switch` قابل انتخاب باشند. مثال در خود فایل کامنت شده است.
+
+> ⚠️ بعد از هر تغییر: `./proxbox-cli setup` و سپس `./proxbox-cli restart`
+
+## ۹) گسترش پروژه — سناریوهای رایج
+
+### ۹-۱) افزودن وظیفه‌ی جدید (مثلاً «کار ژاپنی» روی پورت 1084)
+در settings.yaml داخل `tasks:` اضافه کنید:
+```yaml
+  - name: task4-japan
+    port: 1084
+    strategy: url-test
+    filter: "(?i)japan|tokyo|osaka"
+```
+بعد: `./proxbox-cli setup && ./proxbox-cli restart` — حالا:
+```bash
+proxychains4 -f runtime/proxychains/task4-japan.conf curl -s https://api.ipify.org
+```
+
+### ۹-۲) افزودن سرور اختصاصی خودتان
+در `static_proxies:` مثال را از کامنت خارج کنید و مشخصات سرور SS خودتان را بدهید. این سرور در گروه‌های select (مثل task3-manual) دیده می‌شود:
+```bash
+./proxbox-cli setup && ./proxbox-cli restart
+./proxbox-cli switch task3-manual my-server-a
+```
+
+### ۹-۳) عوض کردن منبع اشتراک
+`subscription.url` را به هر subscription سازگار با clash/base64 تغییر دهید (فایل‌های subscription سینگ‌باکس خام پشتیبانی نمی‌شوند؛ mihomo فرمت clash yaml یا base64 لینک‌ها را می‌فهمد). اگر نام provider را عوض کردید، در `proxbox/__init__.py` مقدار `PROVIDER_NAME` را هم همان کنید.
+
+### ۹-۴) تغییر پورت‌ها / حذف task
+کافی است در settings.yaml پورت را عوض کنید یا کل بلوک task را حذف کنید و setup+restart بزنید.
+
+### ۹-۵) تغییر رمز API و secret
+`controller_secret` را در settings.yaml عوض کنید؛ proxychains و بقیه‌ی چیزها تحت تاثیر نیستند (فقط CLI از همان secret استفاده می‌کند).
+
+### ۹-۶) به‌روزرسانی باینری mihomo
+```bash
+./proxbox-cli stop
+curl -fsSL https://api.github.com/repos/MetaCubeX/mihomo/releases/latest \
+  | grep -m1 -oP '"tag_name":\s*"\K[^"]+'   # مثلا v1.19.35
+curl -Lo /tmp/mihomo.gz "https://github.com/MetaCubeX/mihomo/releases/download/<VER>/mihomo-linux-amd64-<VER>.gz"
+gunzip -cf /tmp/mihomo.gz > bin/mihomo && chmod +x bin/mihomo
+sha256sum bin/mihomo | awk '{print $1}' > bin/mihomo.sha256
+./proxbox-cli start
+```
+(یا ساده‌تر: `./install.sh --force-download`)
+
+### ۹-۷) اجرا روی سرور arm64
+باینری همراه فقط amd64 است؛ install.sh به‌طور خودکار نسخه‌ی `mihomo-linux-arm64` را در زمان نصب دانلود می‌کند.
+
+## ۱۰) استفاده با proxychains4 — مثال‌های واقعی
+
+```bash
+# IP خروجی
+proxychains4 -f runtime/proxychains/task1-eu.conf curl -s https://api.ipify.org
+
+# کلون گیت
+proxychains4 -f runtime/proxychains/task2-fastest.conf git clone https://github.com/org/repo.git
+
+# pip
+proxychains4 -f runtime/proxychains/task1-eu.conf pip install -r requirements.txt
+
+# ssh به یک سرور مقصد
+proxychains4 -f runtime/proxychains/task3-manual.conf ssh user@target.example
+
+# یا میان‌بر پروژه:
+./proxbox-cli run task1-eu -- curl -s https://api.ipify.org
+```
+
+### ۱۰-۱) میان‌برهای `px` و `sx`
+
+`px` از **proxychains4** استفاده می‌کند (همه‌ی برنامه‌های داینامیک‌لینک را می‌گیرد).
+`sx` از **پورت SOCKS5** همان task استفاده می‌کند (مناسب باینری‌های استاتیک Go و
+ابزارهایی که `*_PROXY` را می‌شناسند).
+
+```bash
+./px -l                                  # جدول taskها و پورت‌ها
+./px 1  curl -s https://api.ipify.org    # شماره‌ی task
+./px task4-us curl -s https://api.ipify.org
+./px 1085 git clone https://github.com/org/repo.git     # با شماره پورت
+./sx 1  curl -s https://api.ipify.org    # مسیر SOCKS5
+./sx task13-rotate wget https://example.com/file.zip    # IP چرخشی
+```
+
+میان‌برهای عددی داخل شل (بدون `./`):
+
+```bash
+source ./aliases.sh        # فقط همین شل را تغییر می‌دهد؛ ~/.bashrc دست نمی‌خورد
+px1 curl -s https://api.ipify.org
+sx5 curl -s https://api.ipify.org
+pxip 12                    # IP خروجی task دوازدهم
+```
+
+همچنین فایل‌های اجرایی آماده در `bin/aliases/` ساخته می‌شوند (`px1`…`px15` و
+`sx1`…`sx15`)؛ بعد از `source ./aliases.sh` مستقیماً در `PATH` هستند.
+
+### ۱۰-۲) استفاده با curl / git مستقیم روی SOCKS
+
+```bash
+curl --socks5-hostname 127.0.0.1:2081 https://api.ipify.org   # پورت SOCKS5 خالص
+curl -x socks5h://127.0.0.1:2081 https://api.ipify.org
+git -c http.proxy=socks5h://127.0.0.1:2081 clone https://github.com/org/repo.git
+```
+
+### ۱۰-۳) چند منبع اشتراک و Shadowsocks
+
+- نودهای Shadowmere **خودشان Shadowsocks** هستند و mihomo نقش ss-client محلی را
+  بازی می‌کند؛ برای همین نیازی به نصب `shadowsocks-libev` نیست.
+- برای افزودن منبع دوم/سوم (تعداد نود و IP بیشتر)، بخش `subscriptions:` را در
+  `settings.yaml` از کامنت خارج کنید. هر منبع provider جداگانه با آپدیت خودکار
+  مخصوص خودش می‌شود.
+- برای سرور Shadowsocks اختصاصی خودتان، بخش `shadowsocks:` را پر کنید؛ در همه‌ی
+  گروه‌ها ظاهر می‌شود و با `./proxbox-cli switch` قابل انتخاب است.
+- آپدیت منابع **خودکار** است: کران‌جابی که `install.sh` نصب می‌کند هر
+  `interval_seconds` (پیش‌فرض ۳۰ دقیقه) `proxbox-cli update` را اجرا می‌کند؛
+  منابع با پایتون دانلود و در `runtime/providers/*.yaml` کش می‌شوند و mihomo
+  از همان فایل محلی می‌خواند (مقاوم در برابر timeout های Cloudflare).
+  نصب/حذف دستی: `./proxbox-cli autoupdate --install` /
+  `./proxbox-cli autoupdate --remove` — وضعیت: `./proxbox-cli autoupdate`.
+  برای آپدیت فوری: `./proxbox-cli update`.
+
+محدودیت‌های proxychains4 (مستقل از این پروژه):
+1. فقط برنامه‌های **داینامیک‌لینک** را می‌گیرد؛ باینری‌های استاتیک Go را نمی‌تواند.
+2. UDP ندارد؛ DNS را از داخل تونل روی TCP حل می‌کند (`proxy_dns` فعال است).
+3. برنامه‌هایی که خودشان SOCKS بلدند گزینه‌ی تمیزتری‌اند:
+   `curl --socks5-hostname 127.0.0.1:1081 ...`، `git -c http.proxy=socks5://127.0.0.1:1081 ...`
+
+## ۱۱) اجرا روی WSL2 — استفاده از ProxBox در ویندوز (FoxyProxy / پروکسی ویندوز)
+
+**بله، می‌شود.** ProxBox بدون هیچ تغییری داخل WSL2 اجرا می‌شود و برنامه‌های
+ویندوز می‌توانند مستقیماً از پورت‌های پروکسی آن استفاده کنند. mihomo فقط روی
+`127.0.0.1` داخل WSL گوش می‌دهد و قابلیت *localhost forwarding* در WSL2
+(به‌صورت پیش‌فرض فعال است) همان `127.0.0.1:<port>` را از ویندوز قابل دسترس
+می‌کند. هیچ پورتی روی شبکه‌ی محلی (LAN) باز نمی‌شود.
+
+```
+برنامه‌ی ویندوزی (FoxyProxy / مرورگر / curl.exe)
+        │  127.0.0.1:1081   (localhost forwarding در WSL2)
+        ▼
+WSL2: شنونده‌ی mihomo روی 127.0.0.1:1081 ──► گروه task ──► نود عمومی
+```
+
+### ۱۱-۱) نصب و اجرا (داخل WSL)
+
+ترمینال WSL (اوبونتو) را باز کنید و دقیقاً مثل یک لینوکس معمولی نصب کنید:
+
+```bash
+cd ~/proxbox
+./install.sh            # یا: ./install.sh --no-systemd
+./proxbox-cli status
+```
+
+> نکته: پروژه را داخل فایل‌سیستم خود WSL نگه دارید (`~/proxbox`). اجرا از
+> مسیر `/mnt/c/...` یا `/mnt/d/...` هم کار می‌کند، ولی DrvFs بسیار کندتر است
+> و مجوزها/بیت اجرایی یونیکس روی آن قابل اعتماد نیست. برای انتقال:
+> `cp -r /mnt/d/Django/proxbox ~/proxbox && cd ~/proxbox && ./install.sh`.
+
+تا زمانی که از پروکسی استفاده می‌کنید، دیسترو WSL باید روشن بماند.
+`proxbox-cli start` پروسه‌ی mihomo را در پس‌زمینه اجرا می‌کند (یا اگر
+systemd در WSL فعال باشد، unit سیستم‌دی را) و همین پروسه باعث زنده‌ماندن
+دیسترو می‌شود. بعد از هر ری‌استارت ویندوز دوباره اجرا کنید:
+
+```powershell
+wsl.exe -d Ubuntu -- bash -lc "cd ~/proxbox && ./proxbox-cli start"
+```
+
+اختیاری برای اجرای خودکار هنگام ورود به ویندوز: Task Scheduler → Create Task →
+Trigger «At log on» → Action «Start a program»: برنامه
+`C:\Windows\System32\wsl.exe` و آرگومان‌ها
+`-d Ubuntu -- bash -lc "cd ~/proxbox && ./proxbox-cli start"`
+(به‌جای `Ubuntu` نامی را بگذارید که `wsl.exe -l -v` نشان می‌دهد).
+
+### ۱۱-۲) تست از ویندوز (قبل از تنظیم FoxyProxy)
+
+```powershell
+curl.exe -x http://127.0.0.1:1081 https://api.ipify.org
+curl.exe --socks5-hostname 127.0.0.1:2081 https://api.ipify.org
+```
+
+هر دو IP باید IP خروجی همان task باشند و با IP واقعی شما فرق کنند. اگر این
+دستورها کار نکردند، اول مشکل شبکه‌ی WSL را حل کنید (بند ۱۱-۵)، نه FoxyProxy.
+
+### ۱۱-۳) FoxyProxy (پیشنهادی)
+
+برای هر taskی که لازم دارید یک پروکسی اضافه کنید. از پورت mixed
+(`1081` تا `1095`) یا پورت اختصاصی SOCKS5 (`2081` تا `2095`) استفاده کنید:
+
+| فیلد | مقدار |
+|---|---|
+| Title | `ProxBox task1-eu` |
+| Proxy type | `HTTP` (پیشنهادی) یا `SOCKS5` |
+| Host / IP | `127.0.0.1` |
+| Port | `1081` (mixed) — یا `2081` برای SOCKS5 خالص |
+
+- **نوع HTTP روی پورت mixed** ساده‌ترین حالت است: مرورگر آدرس کامل را
+  می‌فرستد، پس DNS داخل تونل و توسط mihomo حل می‌شود (بدون نشتی DNS).
+- اگر **SOCKS5** را انتخاب کردید و نسخه‌ی FoxyProxy شما گزینه‌ی remote DNS
+  دارد (`Use SOCKS5 for DNS` / remote DNS)، آن را فعال کنید؛ وگرنه HTTP بهتر است.
+- الگوی URL را روی `*` (همه‌ی سایت‌ها) بگذارید یا به دامنه‌های خاص محدود کنید.
+- برای taskهای دیگر/مناطق دیگر همین کار را تکرار کنید (مثلاً `task4-us` → پورت `1084`).
+
+### ۱۱-۴) پروکسی سیستمی ویندوز
+
+پروکسی داخلی ویندوز فقط HTTP/HTTPS را پشتیبانی می‌کند (SOCKS ندارد):
+
+- Settings → Network & Internet → Proxy → Manual proxy setup → On،
+  آدرس `127.0.0.1` و پورت `1081`.
+- برای سرویس‌هایی که از WinHTTP استفاده می‌کنند:
+  `netsh winhttp set proxy 127.0.0.1:1081`
+  (برای برگرداندن: `netsh winhttp reset proxy`).
+- برنامه‌هایی که پروکسی سیستمی را نادیده می‌گیرند (فایرفاکس با تنظیمات خودش،
+  بسیاری از ابزارهای خط فرمان) باید خودشان به پورت اشاره کنند، مثلاً در
+  PowerShell: `$env:HTTPS_PROXY="http://127.0.0.1:1081"`.
+
+### ۱۱-۵) عیب‌یابی شبکه‌ی WSL
+
+| علامت | راه‌حل |
+|---|---|
+| `curl.exe` به `127.0.0.1:1081` وصل نمی‌شود | مطمئن شوید `%UserProfile%\.wslconfig` شامل `[wsl2]` و `localhostForwarding=true` است، سپس `wsl --shutdown` و دوباره دیسترو را بالا بیاورید |
+| در WSL پورت باز است ولی ویندوز نمی‌تواند استفاده کند | ممکن است ویندوز آن پورت را رزرو کرده باشد (Hyper-V): `netsh interface ipv4 show excludedportrange protocol=tcp` — پورت task را در settings.yaml عوض کنید و `setup && restart` بزنید |
+| اول کار می‌کند، بعداً قطع می‌شود | دیسترو خاموش شده است (آخرین پروسه بسته شده / `wsl --shutdown`)؛ دوباره ProxBox را start کنید یا از تسک ورود ویندوز استفاده کنید |
+| می‌خواهید به‌جای localhost از IP خود WSL استفاده کنید | `wsl.exe hostname -I` → در settings.yaml مقدار `general.listen: "0.0.0.0"` را بگذارید، `setup && restart` و همان IP را به‌عنوان Host در FoxyProxy وارد کنید. ⚠️ در حالت mirrored networking این کار پورت‌ها را روی LAN باز می‌کند؛ localhost forwarding امن‌تر است |
+| برنامه‌های UDP / HTTP3 درست کار نمی‌کنند | localhost forwarding در WSL2 فقط **TCP** است؛ مرورگر از طریق FoxyProxy/HTTP مشکلی ندارد، ولی UDP خام روی `127.0.0.1` فوروارد نمی‌شود |
+
+> `proxychains4` و `./px` و `./sx` و `proxbox-cli run` فقط **داخل WSL** کار
+> می‌کنند (به LD_PRELOAD و متغیرهای محیطی یونیکس وابسته‌اند). در ویندوز از
+> FoxyProxy، پروکسی سیستمی، یا `curl.exe` و `*_PROXY` با همان پورت استفاده کنید.
+
+## ۱۲) عیب‌یابی
+
+| علامت | دلیل/راه‌حل |
+|---|---|
+| لاگ: `provider update failed` یا `403` | UA مرورگر در `subscription.user_agent` را دقیقاً نگه دارید؛ در بدترین حالت `mirror_url` را به‌جای `url` بگذارید |
+| پورتی گوش نمی‌دهد | `./proxbox-cli status` و `tail -50 logs/mihomo.log` — معمولا YAML نامعتبر یا پورت تکراری |
+| `test` همه FAILED | سرور شما ممکن است برای نودهای پابلیک مسدود باشد؛ `filter` را روی کشور دیگری بگذارید و restart کنید |
+| `switch` خطا | فقط گروه‌های `select` قابل سوئیچ‌اند؛ اسم نود را با `./proxbox-cli list -v` دقیق کپی کنید |
+| گروه `select` خطای TLS می‌دهد | نود انتخاب‌شده مرده است؛ `./proxbox-cli pick task3-manual` یا `./proxbox-cli pick` برای همه |
+| `px`/`sx` می‌گوید unknown task | `./px -l` را بزنید؛ شاید task جدید را هنوز `setup` نکرده‌اید |
+| پورت‌های جدید باز نشدند | `./proxbox-cli setup && ./proxbox-cli restart` (یا `sudo systemctl restart proxbox`) |
+| install.sh خطای venv | `sudo apt install python3-venv` و اجرای دوباره |
+| سرویس systemd بالا نمی‌آید | `journalctl -u proxbox -e` — شاید پوشه‌ی پروژه را جابه‌جا کرده‌اید؛ دوباره `sudo ./install.sh` بزنید |
+| بعد از جابه‌جایی پوشه پروژه | `sudo ./uninstall.sh --yes && sudo ./install.sh` (unit سیستم‌دی مسیر مطلق دارد) |
+
+## ۱۳) امنیت و هشدارها
+
+- نودهای سایتمر **پابلیک** و از مردم دنیا هستند: اپراتور نود ترافیک شما را می‌بیند و ممکن است لاگ کند. برای مرور عمومی/تست/کرال مناسب‌اند؛ **هرگز پسورد، بانک، لاگین حساس از آن‌ها رد نکنید.**
+- همه‌ی پورت‌ها فقط روی `127.0.0.1` bind شده‌اند؛ در فایروال چیزی باز نکنید.
+- `controller_secret` را عوض کنید (API فقط روی loopback است، ولی رمز عادت خوبی است).
+- نودهای رایگان مکرراً می‌میرند — همان چیزی که url-test + آپدیت هر ساعتی خودکار هندل می‌کند.
+
+## ۱۴) حذف کامل
+
+```bash
+./uninstall.sh          # سوال می‌کند
+./uninstall.sh --yes    # بدون سوال
+```
+پکیج apt سیستمی `proxychains4` عمداً باقی می‌ماند (ابزار بی‌ضرر است)؛ حذفش: `sudo apt purge proxychains4`.
+
+## ۱۵) سوالات متداول
+
+**چرا mihomo و نه sing-box/Xray؟** mihomo پشتیبانی بومی از `proxy-providers` با آپدیت دوره‌ای و health-check دارد؛ دقیقاً همان «subscription خودکار بدون ویرایش JSON» که هدف پروژه بود. sing-box برای این قابلیت به اسکریپت تبدیل خارجی نیاز داشت.
+
+**آیا می‌توانم چند subscription داشته باشم؟** بله — در `runtime/config.yaml` تولیدی هر تعداد provider می‌شود افزود، ولی نسخه فعلی configgen یک provider می‌سازد. برای چند منبع، فایل `proxbox/configgen.py` را باز کنید و در دیکشنری `proxy-providers` موارد جدید اضافه کنید (ده خط کد).
+
+**مصرف منابع؟** mihomo حدوداً 30–80MB RAM با چند صد نود + health-check; روی هر VPS کوچکی راحت اجرا می‌شود.

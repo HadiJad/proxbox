@@ -1,0 +1,4 @@
+# ProxBox python dependencies — installed ONLY inside the project venv (isolated)
+requests>=2.31,<3
+PyYAML>=6.0,<7
+PySocks>=1.7.1,<2
