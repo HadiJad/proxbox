@@ -406,8 +406,9 @@ def cmd_fastest(args) -> None:
         if not shown:
             warn("no measured alive node yet — try: ./proxbox-cli fastest --refresh")
         for rank, n in enumerate(shown, 1):
+            status = f"{GREEN}{'alive':<7}{END}"
             print(
-                f"  {rank:>4}  {n['delay']:>6}  {GREEN+'alive'+END:<7}  "
+                f"  {rank:>4}  {n['delay']:>6}  {status}  "
                 f"{n['provider']:<12}  {n['name']}"
             )
         print()
