@@ -100,6 +100,10 @@ git -c http.proxy=socks5://127.0.0.1:1081 clone ...
 
 | کار | فرمان |
 |---|---|
+| دیدن سریع‌ترین سرورها همراه ms | `./proxbox-cli fastest` |
+| تست دوباره و نمایش ۲۵ سرور برتر | `./proxbox-cli fastest -n 25 --refresh` |
+| اتصال سریع‌ترین سرور به یک task | `./proxbox-cli fastest --pick task2-fastest --index 1` |
+| جایگزینی فوری سرورهای مرده/کند | `./proxbox-cli maintain` |
 | آپدیت فوری subscription | `./proxbox-cli update` |
 | نصب آپدیت خودکار (کران) | `./proxbox-cli autoupdate --install` |
 | وضعیت آپدیت خودکار | `./proxbox-cli autoupdate` |

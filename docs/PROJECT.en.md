@@ -419,8 +419,9 @@ with `proxy: <group>` so they are pinned to one group.
 | `fallback` | uses the first alive node in order | no | ordered preference lists |
 | `load-balance` | distributes new connections across nodes (`lb_strategy`) | no | many rotating exit IPs |
 
-`url-test` groups are lazy (`lazy: true`) and use a 100 ms tolerance. `fallback`
-and `load-balance` use the health-check URL/interval without tolerance/lazy.
+`url-test` groups follow the fastest policy: `tolerance: 0`, `lazy: false` and
+`expected-status: 204`, so they switch to the lowest-ms alive node on every
+health interval. `fallback` and `load-balance` use the same URL/interval.
 
 ### Filters
 
@@ -495,23 +496,27 @@ following auto-pick repairs them.
 
 ## 9. Automatic refresh (cron)
 
-`./proxbox-cli autoupdate --install` adds a user crontab line:
+`./proxbox-cli autoupdate --install` adds **two** user crontab lines:
 
 ```
-*/30 * * * * cd ~/proxbox && flock -n $HOME/proxbox/runtime/autoupdate.lock \
-  $HOME/proxbox/proxbox-cli update >>$HOME/proxbox/logs/autoupdate.log 2>&1 # proxbox-autoupdate
+*/30 * * * * cd ~/proxbox && flock -n .../runtime/autoupdate.lock \
+  ./proxbox-cli update --quiet >>logs/autoupdate.log 2>&1 # proxbox-autoupdate
+*/2  * * * * cd ~/proxbox && flock -n .../runtime/watchdog.lock \
+  ./proxbox-cli maintain --quiet >>logs/watchdog.log 2>&1 # proxbox-watchdog
 ```
 
-- The `*/N` value is `min(interval_seconds of all sources) // 60`, capped at 59.
+- The `*/N` refresh value is `min(interval_seconds of all sources) // 60`, capped at 59.
+- The `*/M` watchdog value is `fastest.watchdog_minutes` (default 2) and
+  replaces dead/slow nodes between subscription refreshes.
 - `flock -n` prevents overlapping runs.
 - The entry is installed for the user running the command (root if `sudo`).
-- Logs: `logs/autoupdate.log`.
+- Logs: `logs/autoupdate.log` and `logs/watchdog.log`.
 - Remove: `./proxbox-cli autoupdate --remove`.
 - Status: `./proxbox-cli autoupdate`.
 - Skip at install time: `./install.sh --no-autoupdate`.
 
-The cron job does not need root: it writes the provider YAML (owned by the
-project user) and calls the loopback REST API.
+The cron jobs do not need root: they write provider YAML (owned by the project
+user) and call the loopback REST API.
 
 ---
 
@@ -607,8 +612,10 @@ table and the complete settings reference). Per-command details:
 | `list` | `-v` | groups, current node, node count; `-v` lists every node |
 | `switch` | `<group> <node>` | manual switch in a `select` group |
 | `pick` | `[task] [--regex R]` | fastest alive node; triggers a group delay test if history is empty |
-| `update` | — | refresh sources, reload providers, auto-pick |
-| `autoupdate` | `--install` / `--remove` | manage the cron job (no flag = status) |
+| `fastest` (`top`) | `[-n N] [--regex R] [--refresh] [--task T] [--pick T] [--index K] [--best-all]` | rank servers by ms (lowest first), show them, and optionally pin one to a config; writes `runtime/fastest.txt/yaml` |
+| `maintain` (`watchdog`) | `[--refresh] [--all] [--dry-run] [--quiet] [--json]` | enforce the fastest policy now: replace dead select nodes, re-test dead url-test/fallback groups |
+| `update` | `--quiet` | refresh sources, reload providers, re-pick fastest alive nodes |
+| `autoupdate` | `--install` / `--remove` | manage both cron jobs (source refresh + fastest watchdog; no flag = status) |
 | `sources` | — | sources, intervals, cache files, node counts |
 | `test` | `--skip-direct` | exit IP per task + direct IP (2 attempts per URL) |
 | `run` | `<task> -- <cmd...>` | proxychains4 for one task (name/port/index) |
@@ -648,8 +655,8 @@ proxy-groups:
     type: url-test
     url: https://www.gstatic.com/generate_204
     interval: 300
-    tolerance: 100
-    lazy: true
+    tolerance: 0
+    lazy: false
   # select / fallback / load-balance variants
 listeners:
   - {name: in-task1-eu,   type: mixed, listen: 127.0.0.1, port: 1081, proxy: task1-eu}
@@ -890,7 +897,7 @@ is deleted wholesale).
 ### 15.10 Change health-check behavior
 
 Adjust `general.health_check_url` / `health_check_interval`. For `url-test`
-groups, `tolerance` (100 ms) and `lazy: true` are set in `configgen.py`; modify
+groups, `fastest.tolerance_ms` (0) and `fastest.lazy` (false) are set in `configgen.py`; modify
 that function if you need different tuning.
 
 ---

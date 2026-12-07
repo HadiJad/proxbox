@@ -208,7 +208,7 @@ fi
 cat <<'SUMMARY'
 
 ======================================================================
-  نصب کامل شد — Installation complete (ProxBox v1.0.1)
+  نصب کامل شد — Installation complete (ProxBox v1.0.2)
 ======================================================================
   نمونه استفاده با proxychains4  |  proxychains4 usage examples:
 
@@ -227,6 +227,9 @@ cat <<'SUMMARY'
   مدیریت | management:
     ./proxbox-cli status | list | test | doctor | update | sources
     ./proxbox-cli list -v            # دیدن همه نودها
+    ./proxbox-cli fastest            # سریع‌ترین سرورها + ms و انتخاب تعاملی
+    ./proxbox-cli fastest --best-all # سریع‌ترین نود برای همه‌ی کانفیگ‌های select
+    ./proxbox-cli maintain           # جایگزینی خودکار سرورهای مرده/کند
     ./proxbox-cli pick                # انتخاب خودکار سریع‌ترین نود زنده
     ./proxbox-cli switch task3-manual "NODE-NAME"
 

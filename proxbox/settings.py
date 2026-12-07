@@ -28,6 +28,19 @@ DEFAULTS = {
         "health_check_url": "https://www.gstatic.com/generate_204",
         "health_check_interval": 300,
     },
+    # Fastest-server policy. Every generated group prefers the alive node with
+    # the lowest latency (ms); `proxbox-cli fastest/maintain` enforce it live.
+    "fastest": {
+        "enabled": True,
+        "tolerance_ms": 0,
+        "lazy": False,
+        "stale_after_seconds": 600,
+        "top_n": 15,
+        "max_delay_ms": 0,
+        "replace_slower": True,
+        "slower_margin_ms": 50,
+        "watchdog_minutes": 2,
+    },
     "tasks": [],
     # Your own dedicated proxies. `static_proxies` accepts full mihomo proxy
     # dicts; `shadowsocks` is a shorter shortcut for plain SS servers.
@@ -117,7 +130,31 @@ def load_settings(path: Path | None = None) -> dict:
             if field not in ss:
                 raise SettingsError(f"shadowsocks #{i} is missing '{field}'")
 
+    _validate_fastest(merged["fastest"])
     return merged
+
+
+def _validate_fastest(fast: dict) -> None:
+    """Coerce numeric fastest-policy fields and reject impossible values."""
+    ints = (
+        "tolerance_ms",
+        "stale_after_seconds",
+        "top_n",
+        "max_delay_ms",
+        "slower_margin_ms",
+        "watchdog_minutes",
+    )
+    for key in ints:
+        try:
+            fast[key] = int(fast.get(key, DEFAULTS["fastest"][key]))
+        except (TypeError, ValueError):
+            raise SettingsError(f"fastest.{key} must be an integer")
+    if fast["tolerance_ms"] < 0:
+        raise SettingsError("fastest.tolerance_ms must be >= 0")
+    if fast["top_n"] < 1:
+        raise SettingsError("fastest.top_n must be >= 1")
+    if fast["watchdog_minutes"] < 1:
+        raise SettingsError("fastest.watchdog_minutes must be >= 1")
 
 
 def subscription_sources(s: dict) -> list[dict]:

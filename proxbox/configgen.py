@@ -53,6 +53,10 @@ def build_static_proxies(s: dict) -> list[dict]:
 def build_mihomo_config(s: dict) -> dict:
     """Map settings.yaml → a mihomo configuration dict."""
     gen = s["general"]
+    fast = s.get("fastest") or {}
+    fast_enabled = bool(fast.get("enabled", True))
+    tolerance = int(fast.get("tolerance_ms", 0)) if fast_enabled else 100
+    lazy = bool(fast.get("lazy", False)) if fast_enabled else True
     tasks = s["tasks"]
     proxies = build_static_proxies(s)
     proxy_names = [p["name"] for p in proxies]
@@ -74,7 +78,11 @@ def build_mihomo_config(s: dict) -> dict:
                 interval=gen["health_check_interval"],
             )
             if strategy == "url-test":
-                g.update(tolerance=100, lazy=True)
+                # tolerance 0 + lazy false = always switch to the lowest-ms
+                # alive node, as soon as health history says it is faster.
+                g.update(tolerance=tolerance, lazy=lazy)
+                if fast_enabled:
+                    g["expected-status"] = 204
         elif strategy == "load-balance":
             g.update(
                 type="load-balance",

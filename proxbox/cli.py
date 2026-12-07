@@ -21,6 +21,7 @@ Commands:
     where            print important project paths
 """
 import argparse
+import json
 import os
 import shutil
 import signal
@@ -30,10 +31,13 @@ import sys
 import time
 
 from . import __version__
+from . import fastest as fastest_policy
 from .paths import (
     ALIASES_DIR,
     ALIASES_SH,
     CONFIG_FILE,
+    FASTEST_TXT,
+    FASTEST_YAML,
     LOGS_DIR,
     MIHOMO_BIN,
     MIHOMO_LOG,
@@ -264,53 +268,29 @@ def cmd_switch(args) -> None:
 
 def _alive_nodes(c: Controller, regex: str = "") -> list[tuple[int, str]]:
     """Collect (delay, name) for every provider node that passed health-check."""
-    import re as _re
-
-    found: list[tuple[int, str]] = []
-    for prov in c.providers():
-        try:
-            info = c.provider_info(prov["name"])
-        except ControllerError:
-            continue
-        for p in info.get("proxies") or []:
-            if not isinstance(p, dict) or not p.get("alive"):
-                continue
-            hist = p.get("history") or []
-            delay = hist[-1].get("delay", 0) if hist else 0
-            if not delay:
-                continue
-            name = p.get("name", "")
-            if regex and not _re.search(regex, name, _re.I):
-                continue
-            found.append((int(delay), name))
-    return sorted(found)
+    return [
+        (n["delay"], n["name"])
+        for n in fastest_policy.collect_nodes(c, regex)
+        if n["alive"]
+    ]
 
 
 def _autopick_select(s: dict, timeout: float = 20.0, quiet: bool = False) -> None:
-    """For every `select` task, switch to the fastest alive node (if any)."""
-    selects = [t for t in s["tasks"] if t["strategy"] == "select"]
-    if not selects:
+    """Pin every select task to the fastest alive node (lowest ms).
+
+    Also re-tests url-test groups whose current node died. Shared with
+    start/update/maintain so the policy is identical everywhere.
+    """
+    stats = fastest_policy.maintain(
+        s, quiet=quiet, force_all=True, timeout=timeout
+    )
+    if quiet:
         return
-    c = controller(s)
-    deadline = time.time() + timeout
-    pending = {t["name"]: t for t in selects}
-    while pending and time.time() < deadline:
-        for name, t in list(pending.items()):
-            nodes = _alive_nodes(c, t.get("filter", ""))
-            if not nodes:
-                continue
-            try:
-                c.switch(name, nodes[0][1])
-                if not quiet:
-                    ok(f"{name} → {nodes[0][1]} ({nodes[0][0]}ms, auto-picked)")
-                pending.pop(name, None)
-            except ControllerError:
-                pass
-        if pending:
-            time.sleep(2)
-    if not quiet:
-        for name in pending:
-            warn(f"{name}: no healthy node yet — try ./proxbox-cli pick {name} later")
+    for sw in stats.get("switches", []):
+        ok(f"{sw['task']} → {sw['to']} ({sw['delay']}ms, fastest — {sw['reason']})")
+    for d in stats.get("dead", []):
+        warn(f"{d['task']}: {d['reason']}"
+             + (f" (was {d.get('node')})" if d.get("node") else ""))
 
 
 def cmd_pick(args) -> None:
@@ -355,18 +335,235 @@ def cmd_pick(args) -> None:
         sys.exit(rc)
 
 
+def cmd_fastest(args) -> None:
+    """Rank servers by latency, show them with ms, and optionally apply one."""
+    s = load_settings(getattr(args, "settings", None))
+    c = controller(s)
+    try:
+        all_nodes = fastest_policy.collect_nodes(
+            c, refresh=getattr(args, "refresh", False)
+        )
+    except ControllerError as e:
+        fail(f"controller: {e}")
+        info("is mihomo running?  ./proxbox-cli start")
+        sys.exit(1)
+
+    # keep the on-disk artifacts complete even when the display is filtered
+    try:
+        fastest_policy.write_fastest(all_nodes, s, limit=s["fastest"]["top_n"])
+    except Exception as e:  # noqa: BLE001
+        warn(f"could not write fastest artifacts: {e}")
+
+    task = None
+    nodes = all_nodes
+    requested_task = getattr(args, "task", None) or getattr(args, "pick", None)
+    if requested_task:
+        task = _find_task(s, requested_task)
+        try:
+            allowed = set(c.group(task["name"]).get("all") or [])
+        except ControllerError as e:
+            fail(f"{task['name']}: {e}")
+            sys.exit(1)
+        nodes = [
+            n
+            for n in all_nodes
+            if n["name"] in allowed and fastest_policy.matches_task(task, n["name"])
+        ]
+
+    rx = getattr(args, "regex", None)
+    if rx:
+        import re as _re
+
+        try:
+            pattern = _re.compile(rx, _re.I)
+        except _re.error:
+            pattern = _re.compile(_re.escape(rx), _re.I)
+        nodes = [n for n in nodes if pattern.search(n["name"])]
+
+    alive = [n for n in nodes if n["alive"]]
+    limit = getattr(args, "limit", None)
+    if limit is None:
+        limit = s["fastest"]["top_n"]
+    shown = alive[:limit] if limit and limit > 0 else alive
+
+    if getattr(args, "json", False):
+        print(json.dumps(
+            {
+                "total": len(nodes),
+                "alive": len(alive),
+                "fastest": shown,
+                "artifacts": {"txt": str(FASTEST_TXT), "yaml": str(FASTEST_YAML)},
+            },
+            ensure_ascii=False,
+            indent=2,
+        ))
+    else:
+        print(f"{BOLD}Fastest servers — lowest latency (ms) first{END}")
+        if task:
+            info(f"filtered to task '{task['name']}' (port {task['port']})")
+        print(f"  {'rank':>4}  {'ms':>6}  {'status':<7}  {'provider':<12}  node")
+        print(f"  {'-'*4}  {'-'*6}  {'-'*7}  {'-'*12}  {'-'*40}")
+        if not shown:
+            warn("no measured alive node yet — try: ./proxbox-cli fastest --refresh")
+        for rank, n in enumerate(shown, 1):
+            print(
+                f"  {rank:>4}  {n['delay']:>6}  {GREEN+'alive'+END:<7}  "
+                f"{n['provider']:<12}  {n['name']}"
+            )
+        print()
+        info(f"{len(alive)} alive / {len(nodes)} nodes shown (total ranked: {len(all_nodes)})")
+        info(f"full ranking: {FASTEST_TXT}   mihomo provider: {FASTEST_YAML}")
+
+    if getattr(args, "best_all", False):
+        stats = fastest_policy.maintain(
+            s, c=c, quiet=True, force_all=True, write=False
+        )
+        if not stats.get("switches"):
+            info("all select groups already use their fastest alive node")
+        for sw in stats.get("switches", []):
+            ok(f"{sw['task']} → {sw['to']} ({sw['delay']}ms, fastest)")
+        for d in stats.get("dead", []):
+            warn(f"{d['task']}: {d['reason']}")
+        return
+
+    index = int(getattr(args, "index", 1) or 1)
+    target = None
+    if getattr(args, "pick", None):
+        target = _find_task(s, args.pick)
+    elif sys.stdin.isatty() and not getattr(args, "json", False):
+        try:
+            choice = input(
+                f"Apply one of the top {len(shown)} servers? "
+                "Enter rank (empty = skip): "
+            ).strip()
+        except EOFError:
+            choice = ""
+        if not choice:
+            return
+        try:
+            index = int(choice)
+        except ValueError:
+            fail(f"'{choice}' is not a rank number")
+            sys.exit(1)
+        if not (1 <= index <= len(shown)):
+            fail(f"rank must be between 1 and {len(shown)}")
+            sys.exit(1)
+        target = task or _prompt_task(s, default="task2-fastest")
+    else:
+        return
+
+    if target is None:
+        return
+    if not shown:
+        fail("nothing to apply")
+        sys.exit(1)
+    if not (1 <= index <= len(shown)):
+        fail(f"--index must be between 1 and {len(shown)}")
+        sys.exit(1)
+
+    chosen = shown[index - 1]
+    if target["strategy"] != "select":
+        warn(
+            f"{target['name']} uses strategy '{target['strategy']}' — "
+            "mihomo may re-pick automatically; switching anyway"
+        )
+    try:
+        fastest_policy.switch_node(c, target, chosen["name"])
+    except ControllerError as e:
+        fail(str(e))
+        sys.exit(1)
+    ok(
+        f"{target['name']} → {chosen['name']} "
+        f"({chosen['delay']}ms, rank #{index})"
+    )
+
+
+def _find_task(s: dict, key: str) -> dict:
+    key = str(key).strip()
+    for i, t in enumerate(s["tasks"], 1):
+        if key in (t["name"], str(t["port"]), str(t.get("socks_port"))):
+            return t
+    if key.isdigit() and 1 <= int(key) <= len(s["tasks"]):
+        return s["tasks"][int(key) - 1]
+    fail(f"unknown task '{key}' — known: {[t['name'] for t in s['tasks']]}")
+    sys.exit(1)
+
+
+def _prompt_task(s: dict, default: str = "") -> dict:
+    print(f"{BOLD}Choose a config/task to pin{END}")
+    for i, t in enumerate(s["tasks"], 1):
+        print(f"  {i:>2}  {t['name']:<19} port {t['port']:<5} {t['strategy']}")
+    try:
+        choice = input(
+            f"Task name/number/port [{default or s['tasks'][0]['name']}]: "
+        ).strip()
+    except EOFError:
+        choice = ""
+    if not choice:
+        choice = default or s["tasks"][0]["name"]
+    return _find_task(s, choice)
+
+
+def cmd_maintain(args) -> None:
+    """Apply the fastest-server policy now (replace dead/slow nodes)."""
+    s = load_settings(getattr(args, "settings", None))
+    try:
+        stats = fastest_policy.maintain(
+            s,
+            quiet=getattr(args, "quiet", False),
+            refresh=getattr(args, "refresh", False),
+            force_all=getattr(args, "all", False),
+            dry_run=getattr(args, "dry_run", False),
+        )
+    except ControllerError as e:
+        fail(f"controller: {e}")
+        info("is mihomo running?  ./proxbox-cli start")
+        sys.exit(1)
+    if getattr(args, "json", False):
+        print(json.dumps(stats, ensure_ascii=False, indent=2))
+        return
+    if getattr(args, "quiet", False):
+        return
+
+    print(f"{BOLD}Fastest-server policy{END} — {stats.get('alive', 0)} alive / "
+          f"{stats.get('nodes', 0)} ranked")
+    if stats.get("error"):
+        fail(stats["error"])
+        sys.exit(1)
+    for sw in stats.get("switches", []):
+        verb = "would switch" if sw.get("dry_run") else "switched"
+        ok(
+            f"{sw['task']}: {verb} {sw['from']} → {sw['to']} "
+            f"({sw['delay']}ms, {sw['reason']})"
+        )
+    for name in stats.get("tested", []):
+        info(f"{name}: dead node re-tested; mihomo re-picks the fastest alive node")
+    for d in stats.get("dead", []):
+        if d.get("reason") == "re-tested":
+            continue
+        warn(f"{d['task']}: {d['reason']}")
+    if not stats.get("switches") and not stats.get("dead"):
+        ok("every task already uses its fastest alive node")
+    for n in stats.get("fastest", [])[:5]:
+        info(f"  {n['delay']:>5}ms  {n['name']}")
+    info(f"ranking: {stats.get('artifacts', {}).get('txt', FASTEST_TXT)}")
+
+
 def cmd_update(args) -> None:
     s = load_settings(getattr(args, "settings", None))
+    quiet = getattr(args, "quiet", False)
     from .fetcher import refresh_sources
 
     results = refresh_sources(s)
     ok_any = False
     for r in results:
         if r["ok"]:
-            ok(f"source '{r['name']}': {r['nodes']} nodes downloaded → {r['path']}")
+            if not quiet:
+                ok(f"source '{r['name']}': {r['nodes']} nodes downloaded → {r['path']}")
             ok_any = True
         else:
-            warn(f"source '{r['name']}': failed ({r['error']}) — old cache kept")
+            if not quiet:
+                warn(f"source '{r['name']}': failed ({r['error']}) — old cache kept")
     if not ok_any:
         fail("no source could be refreshed — check network / settings.yaml")
         sys.exit(1)
@@ -376,21 +573,34 @@ def cmd_update(args) -> None:
     try:
         names = c.update_all_providers()
         if names:
-            for name in names:
-                ok(f"mihomo reloaded provider '{name}' from cache")
+            if not quiet:
+                for name in names:
+                    ok(f"mihomo reloaded provider '{name}' from cache")
             reloaded = True
     except ControllerError as e:
-        warn(f"provider reload failed ({e}) — falling back to full config reload")
+        if not quiet:
+            warn(f"provider reload failed ({e}) — falling back to full config reload")
     if not reloaded:
         try:
             c.reload_config(str(CONFIG_FILE))
-            ok("mihomo config reloaded from disk")
+            if not quiet:
+                ok("mihomo config reloaded from disk")
         except ControllerError as e:
             fail(str(e))
             sys.exit(1)
 
-    # keep manual groups on a live node after each refresh (best effort)
-    _autopick_select(s, timeout=8, quiet=True)
+    # automatic part of the policy: lowest-ms nodes + replace dead servers
+    stats = fastest_policy.maintain(
+        s, c=c, quiet=True, force_all=True, timeout=10, refresh=False
+    )
+    if not quiet:
+        for sw in stats.get("switches", []):
+            ok(f"{sw['task']} → {sw['to']} ({sw['delay']}ms, fastest)")
+        for d in stats.get("dead", []):
+            warn(f"{d['task']}: {d['reason']}")
+        if not stats.get("switches"):
+            ok("all select groups already on their fastest alive node")
+        info(f"fastest ranking: {FASTEST_TXT}")
 
 
 def cmd_sources(args) -> None:
@@ -416,12 +626,16 @@ def cmd_sources(args) -> None:
 
 
 def cmd_autoupdate(args) -> None:
-    """Install/remove a user cron job that runs `proxbox-cli update`."""
+    """Install/remove user cron jobs: source refresh + fastest watchdog."""
     import subprocess
 
-    marker = "# proxbox-autoupdate"
+    update_marker = "# proxbox-autoupdate"
+    watch_marker = "# proxbox-watchdog"
+    markers = (update_marker, watch_marker)
     root = str(PROJECT_ROOT)
     log = f"{root}/logs/autoupdate.log"
+    watch_log = f"{root}/logs/watchdog.log"
+    s = load_settings(getattr(args, "settings", None))
 
     try:
         current = subprocess.run(
@@ -430,34 +644,43 @@ def cmd_autoupdate(args) -> None:
     except FileNotFoundError:
         fail("crontab not found — install cron or use the systemd timer")
         sys.exit(1)
-    lines = [ln for ln in current.splitlines() if marker not in ln]
+    lines = [ln for ln in current.splitlines() if not any(m in ln for m in markers)]
 
     if args.remove:
         subprocess.run(["crontab", "-"], input="\n".join(lines) + "\n", text=True, check=False)
-        ok("autoupdate cron job removed")
+        ok("autoupdate + watchdog cron jobs removed")
         return
 
     if not args.install:
-        hits = [ln for ln in current.splitlines() if marker in ln]
+        hits = [ln for ln in current.splitlines() if any(m in ln for m in markers)]
         if hits:
-            ok("autoupdate cron job is installed:")
-            print("  " + hits[0])
+            ok("automatic jobs are installed:")
+            for ln in hits:
+                print("  " + ln)
         else:
-            warn("autoupdate cron job is NOT installed — run: ./proxbox-cli autoupdate --install")
+            warn("automatic jobs are NOT installed — run: ./proxbox-cli autoupdate --install")
         return
 
-    flock = (
-        f"flock -n {root}/runtime/autoupdate.lock " if shutil.which("flock") else ""
+    flock = f"flock -n {root}/runtime/autoupdate.lock " if shutil.which("flock") else ""
+    watch_flock = f"flock -n {root}/runtime/watchdog.lock " if shutil.which("flock") else ""
+    step = _cron_step(s)
+    watch_step = max(1, min(59, int(s["fastest"]["watchdog_minutes"])))
+    update_entry = (
+        f"*/{step} * * * * "
+        f"cd {root} && {flock}{root}/proxbox-cli update --quiet "
+        f">>{log} 2>&1 {update_marker}"
     )
-    entry = (
-        f"*/{_cron_step(load_settings(getattr(args, 'settings', None)))} * * * * "
-        f"cd {root} && {flock}{root}/proxbox-cli update "
-        f">>{log} 2>&1 {marker}"
+    watch_entry = (
+        f"*/{watch_step} * * * * "
+        f"cd {root} && {watch_flock}{root}/proxbox-cli maintain --quiet "
+        f">>{watch_log} 2>&1 {watch_marker}"
     )
-    lines.append(entry)
+    lines.extend([update_entry, watch_entry])
     subprocess.run(["crontab", "-"], input="\n".join(lines) + "\n", text=True, check=False)
-    ok(f"autoupdate installed (user cron): {entry}")
-    info(f"log: {log}")
+    ok("automatic faster-server policy installed (user cron)")
+    info(f"source refresh : {update_entry}")
+    info(f"dead/slow watch: {watch_entry}")
+    info(f"logs: {log}  |  {watch_log}")
 
 
 def _cron_step(s: dict) -> int:
@@ -604,6 +827,8 @@ def cmd_where(args) -> None:
         ("shell aliases (source me)", ALIASES_SH),
         ("executable aliases", ALIASES_DIR),
         ("task/port table", TASKS_FILE),
+        ("fastest servers (txt)", FASTEST_TXT),
+        ("fastest servers (yaml)", FASTEST_YAML),
         ("mihomo log", MIHOMO_LOG),
         ("docs (fa)", PROJECT_ROOT / "docs" / "TUTORIAL.fa.md"),
         ("docs (en)", PROJECT_ROOT / "docs" / "TUTORIAL.en.md"),
@@ -642,6 +867,19 @@ QUICK START
   ./px 1 curl -s https://api.ipify.org
   ./sx 1 curl -s https://api.ipify.org
   ./proxbox-cli doctor         # full health check
+
+FASTEST SERVERS  (always lowest ms first — the same policy as the auto part)
+  ./proxbox-cli fastest                   # ranked servers + interactive pick
+  ./proxbox-cli fastest -n 25 --refresh   # re-test now, show top 25 with ms
+  ./proxbox-cli fastest --task task5-japan # only servers usable by that config
+  ./proxbox-cli fastest --pick task2-fastest --index 1   # pin rank #1 (fastest)
+  ./proxbox-cli fastest --best-all        # pin every select group to its fastest
+  ./proxbox-cli maintain                  # replace dead/slow servers right now
+  ./proxbox-cli maintain --all --dry-run  # preview the fastest-node switches
+  ranking files: runtime/fastest.txt (human) | runtime/fastest.yaml (mihomo)
+  auto: `autoupdate --install` refreshes sources + runs the watchdog every
+  fastest.watchdog_minutes (default 2 min); url-test groups always re-pick the
+  lowest-ms alive node, select groups are repaired when their server dies.
 
 TASKS / PORTS  (generated from settings.yaml -> tasks:)
 {tasks}
@@ -702,6 +940,17 @@ SETTINGS.YAML REFERENCE  (the only file you normally edit)
     health_check_url     latency/health target measured through each node
     health_check_interval seconds between node health checks (default 300)
 
+  fastest:                 ALWAYS choose the lowest-ms alive server
+    enabled              true = enforce the fastest-server policy
+    tolerance_ms         0 = switch as soon as a faster node exists (ms)
+    lazy                 false = re-test url-test groups every interval
+    stale_after_seconds  re-test a node without fresh latency after this time
+    top_n                how many servers `fastest` / fastest.yaml keep
+    max_delay_ms         ignore servers slower than this (0 = no limit)
+    replace_slower       replace a live but much slower select node
+    slower_margin_ms     how many ms slower before replacing a live node
+    watchdog_minutes     cron interval that replaces dead/slow nodes (default 2)
+
   tasks:                   each task = mixed port + optional socks port + proxy group
     - name               group + proxychains file name (runtime/proxychains/<name>.conf)
       port               mixed SOCKS5+HTTP port (1024-65535, unique)
@@ -725,20 +974,25 @@ SOURCES / AUTO-UPDATE
   Sources are downloaded by Python (reliable behind Cloudflare), parsed into
   runtime/providers/<name>.yaml, and mihomo reads those local `type: file` providers.
     ./proxbox-cli update                download all sources now + reload mihomo
+    ./proxbox-cli maintain              enforce fastest policy / replace dead nodes
     ./proxbox-cli sources               show source, interval, cache file, node count
-    ./proxbox-cli autoupdate            show the cron job status
-    ./proxbox-cli autoupdate --install  install cron: every interval_seconds (default 30 min)
-    ./proxbox-cli autoupdate --remove   remove the cron job
-    logs/autoupdate.log                 cron output;  logs/mihomo.log (background mode)
+    ./proxbox-cli autoupdate            show the cron jobs (refresh + watchdog)
+    ./proxbox-cli autoupdate --install  install cron: refresh every interval_seconds
+                                        + watchdog every fastest.watchdog_minutes
+    ./proxbox-cli autoupdate --remove   remove both cron jobs
+    logs/autoupdate.log                 source refresh output
+    logs/watchdog.log                   dead/slow node replacement output
 
 GENERATED FILES (do not edit by hand; regenerate with ./proxbox-cli setup)
   runtime/config.yaml                 mihomo config (providers, groups, listeners)
   runtime/providers/<name>.yaml       cached subscription nodes (YAML `proxies:`)
+  runtime/fastest.yaml                fastest alive servers (lowest ms first)
+  runtime/fastest.txt                 human-readable rank / ms / provider / node
   runtime/proxychains/<task>.conf     proxychains4 config per task (absolute path)
   runtime/tasks.tsv                   index / name / mixed port / socks port
   runtime/aliases.sh                  source-able shell functions px1..pxN, sx1..sxN
   bin/aliases/px1 .. pxN, sx1 .. sxN  executable shortcuts
-  logs/                               mihomo.log, autoupdate.log
+  logs/                               mihomo.log, autoupdate.log, watchdog.log
 
 DOCUMENTATION
   docs/PROJECT.fa.md      complete Persian reference (architecture, settings, extension)
@@ -749,6 +1003,8 @@ DOCUMENTATION
 
 MORE HELP
   ./proxbox-cli <command> -h        detailed options for one command
+  ./proxbox-cli fastest -h          fastest-server list / interactive pick
+  ./proxbox-cli maintain -h         dead/slow node replacement policy
   ./px -h   /   ./sx -h             shortcut usage and task table
 """
 
@@ -800,17 +1056,65 @@ def build_parser() -> argparse.ArgumentParser:
     pk.add_argument("--regex", help="override the task's node-name filter (regex)")
     pk.set_defaults(func=cmd_pick)
 
+    fp = sub.add_parser(
+        "fastest",
+        aliases=["top"],
+        help="show fastest servers with their ms and optionally apply one",
+        description="Rank every subscription node by its measured latency (the "
+                    "same health history url-test uses) and print them lowest-ms "
+                    "first. Interactive mode lets you pick a rank and pin it to a "
+                    "task/config. Artifacts: runtime/fastest.txt + fastest.yaml.",
+    )
+    fp.add_argument("-n", "--limit", type=int, default=None,
+                    help="show only the top N servers (0 = all; default: fastest.top_n)")
+    fp.add_argument("--regex", help="only nodes whose name matches this regex")
+    fp.add_argument("--refresh", action="store_true",
+                    help="ask mihomo to re-test every node now (slower, freshest ms)")
+    fp.add_argument("--json", action="store_true", help="machine-readable output")
+    fp.add_argument("--task", help="only show nodes usable by this task (applies its filter)")
+    fp.add_argument("--pick", metavar="TASK",
+                    help="non-interactive: apply the chosen rank to this task")
+    fp.add_argument("--index", type=int, default=1,
+                    help="rank to apply with --pick (default: 1 = fastest)")
+    fp.add_argument("--best-all", action="store_true",
+                    help="pin every select group to its own fastest alive node")
+    fp.set_defaults(func=cmd_fastest)
+
+    mp = sub.add_parser(
+        "maintain",
+        aliases=["watchdog"],
+        help="apply the fastest policy now (replace dead/slow servers)",
+        description="Re-rank nodes by ms and repair every task: dead select nodes "
+                    "are replaced with the fastest alive match, url-test/fallback "
+                    "groups are re-tested, and runtime/fastest.* is refreshed. "
+                    "Installed in cron by `autoupdate --install` every "
+                    "fastest.watchdog_minutes.",
+    )
+    mp.add_argument("--refresh", action="store_true", help="re-test all nodes now")
+    mp.add_argument("--all", action="store_true",
+                    help="pin every select group to its fastest node even if alive")
+    mp.add_argument("--dry-run", action="store_true", help="show actions without switching")
+    mp.add_argument("--quiet", action="store_true", help="no output (for cron)")
+    mp.add_argument("--json", action="store_true", help="machine-readable output")
+    mp.set_defaults(func=cmd_maintain)
+
     up = sub.add_parser("update", help="download all sources now + reload mihomo providers",
                         description="Python downloads each source (Cloudflare-safe), rewrites "
-                                    "runtime/providers/*.yaml, reloads mihomo providers and "
-                                    "re-picks live nodes for select groups.")
+                                    "runtime/providers/*.yaml, reloads mihomo providers, "
+                                    "re-picks the fastest alive nodes (lowest ms) and "
+                                    "replaces servers that died.")
+    up.add_argument("--quiet", action="store_true",
+                    help="no output (used by the automatic cron job)")
     up.set_defaults(func=cmd_update)
 
-    au = sub.add_parser("autoupdate", help="install/remove/show the automatic refresh cron job",
-                        description="A user cron job runs `proxbox-cli update` every "
-                                    "subscription.interval_seconds (default 1800s = 30 min).")
-    au.add_argument("--install", action="store_true", help="install the cron job")
-    au.add_argument("--remove", action="store_true", help="remove the cron job")
+    au = sub.add_parser("autoupdate", help="install/remove/show the automatic refresh + watchdog cron jobs",
+                        description="Two user cron jobs: source refresh every "
+                                    "subscription.interval_seconds (default 1800s = 30 min), "
+                                    "and the fastest-server watchdog every "
+                                    "fastest.watchdog_minutes (default 2 min) which "
+                                    "replaces dead/slow nodes.")
+    au.add_argument("--install", action="store_true", help="install both cron jobs")
+    au.add_argument("--remove", action="store_true", help="remove both cron jobs")
     au.set_defaults(func=cmd_autoupdate)
 
     sub.add_parser("sources", help="show sources, refresh interval and cached node counts").set_defaults(func=cmd_sources)

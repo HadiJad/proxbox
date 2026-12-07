@@ -19,14 +19,18 @@ your tools ───┼── proxychains4 -f runtime/proxychains/task2-fastest.
                                                         mihomo (binary inside the project)
                                                               │
                                                               ▼
-                          Shadowmere subscription (b64sub) — auto-refresh hourly + health-check every 10 min
+                          Shadowmere subscription (b64sub) — auto-refresh every 30 min + health-check every 5 min
 ```
 
 - mihomo listens on `127.0.0.1` only (loopback — safe).
 - Every port is bound straight to a group via the listener `proxy:` field
   (traffic bypasses the rules engine entirely).
-- `url-test` groups always keep the **fastest alive node**; when a public
-  node dies, the next one is picked automatically. You never hand-edit JSON.
+- `url-test` groups always keep the **fastest alive node** (lowest ms,
+  `tolerance: 0`); when a public node dies, the next one is picked
+  automatically. A 2-minute watchdog replaces dead/slow servers between
+  subscription refreshes. You never hand-edit JSON.
+- `./proxbox-cli fastest` ranks every server by measured ms and lets you pin
+  one of them to a config interactively.
 
 ## 2) The isolation promise
 
@@ -130,7 +134,11 @@ proxbox/
 | `./proxbox-cli list` | groups + currently selected node |
 | `./proxbox-cli list -v` | list every node name per group |
 | `./proxbox-cli switch task3-manual "NODE-NAME"` | manually pick a node in a select group |
-| `./proxbox-cli update` | force-download the subscription now |
+| `./proxbox-cli fastest` | **rank servers by latency (lowest ms first)** and interactively pin one to a task |
+| `./proxbox-cli fastest --pick task2-fastest --index 1` | non-interactive: pin the fastest server to a task |
+| `./proxbox-cli fastest --best-all` | pin every select group to its own fastest alive server |
+| `./proxbox-cli maintain` | apply the fastest policy now: replace dead/slow servers |
+| `./proxbox-cli update` | force-download the subscription now + re-pick fastest nodes |
 | `./proxbox-cli test` | exit IP per port vs. direct IP |
 | `./proxbox-cli run task1-eu -- curl https://...` | run any command through that task's proxychains config |
 | `./proxbox-cli list-sources` | preview subscription contents (node count by country) |
@@ -145,7 +153,7 @@ proxbox/
 | `url` | subscription URL. Default is Shadowmere's b64sub. Any clash-compatible / base64 subscription works |
 | `mirror_url` | fallback mirror, tried by `doctor` / `list-sources` when the main URL fails |
 | `user_agent` | ⚠️ critical: Shadowmere sits behind Cloudflare — a browser-like UA is required or you get 403 |
-| `interval_seconds` | how often mihomo re-downloads the subscription (default 3600 = hourly) |
+| `interval_seconds` | how often the subscription is refreshed (default 1800 = every 30 min) |
 | `exclude_filter` | regex of node names to drop (default drops Iran nodes; set to "" to keep all) |
 
 ### `general`
@@ -157,6 +165,19 @@ proxbox/
 | `controller_secret` | API secret — change it |
 | `health_check_url` | latency/health target (measured THROUGH each node, so blocking at the server's own location does not matter) |
 | `health_check_interval` | seconds between node health checks |
+
+### `fastest` — always the lowest-ms server
+| Field | Meaning |
+|---|---|
+| `enabled` | enforce the fastest-server policy (default `true`) |
+| `tolerance_ms` | `0` = switch as soon as a faster node exists (`url-test` tolerance) |
+| `lazy` | `false` = re-test `url-test` groups every interval, not only on use |
+| `stale_after_seconds` | age after which a node without fresh latency is re-tested |
+| `top_n` | how many servers `runtime/fastest.txt` / `fastest.yaml` keep |
+| `max_delay_ms` | ignore servers slower than this (0 = no limit) |
+| `replace_slower` | replace a live but much slower node in select groups |
+| `slower_margin_ms` | minimum improvement (ms) before replacing a live node |
+| `watchdog_minutes` | cron interval for dead/slow replacement (default 2) |
 
 ### `tasks` — the heart of customization
 Each task creates three things: a local port, a proxy group, and a proxychains config.
@@ -366,7 +387,7 @@ Windows' built-in proxy only supports HTTP/HTTPS (no SOCKS):
   credentials, banking, or other sensitive logins through them.**
 - All ports bind to `127.0.0.1` only; do not open them in a firewall.
 - Change `controller_secret` (the API is loopback-only, but still).
-- Free nodes die constantly — exactly what url-test + hourly refresh handles.
+- Free nodes die constantly — exactly what url-test + periodic refresh handles.
 
 ## 14) Uninstall
 

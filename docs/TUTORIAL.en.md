@@ -91,6 +91,10 @@ switched; `url-test` groups pick the best node themselves.)
 
 | Action | Command |
 |---|---|
+| See fastest servers with ms | `./proxbox-cli fastest` |
+| Re-test and show the top 25 | `./proxbox-cli fastest -n 25 --refresh` |
+| Apply the fastest server to a task | `./proxbox-cli fastest --pick task2-fastest --index 1` |
+| Replace dead/slow nodes now | `./proxbox-cli maintain` |
 | Refresh subscription now | `./proxbox-cli update` |
 | Restart | `./proxbox-cli restart` |
 | Live log | `tail -f logs/mihomo.log` |

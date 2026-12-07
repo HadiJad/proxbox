@@ -57,6 +57,30 @@ class Controller:
     def provider_info(self, name: str = PROVIDER_NAME) -> dict:
         return self._request("GET", f"/providers/proxies/{urllib.parse.quote(name)}") or {}
 
+    def provider_healthcheck(self, name: str, timeout: int = 90) -> None:
+        """Ask mihomo to re-test every node of one proxy-provider now."""
+        self._request(
+            "GET",
+            f"/providers/proxies/{urllib.parse.quote(name)}/healthcheck",
+            timeout=timeout,
+        )
+
+    def proxy_delay(
+        self, name: str, url: str, timeout: int = 5000
+    ) -> int:
+        """Return the current delay (ms) of one proxy; 0 when it is dead."""
+        q = urllib.parse.quote
+        path = (
+            f"/proxies/{q(name)}/delay?url={q(url, safe='')}&timeout={timeout}"
+        )
+        data = self._request(
+            "GET", path, timeout=max(10, timeout // 1000 + 10)
+        ) or {}
+        try:
+            return int(data.get("delay") or 0)
+        except (TypeError, ValueError):
+            return 0
+
     def providers(self) -> list[dict]:
         """Return every configured proxy-provider with its stats."""
         data = self._request("GET", "/providers/proxies") or {}

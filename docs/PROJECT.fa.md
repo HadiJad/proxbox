@@ -426,8 +426,9 @@ static_proxies:
 | `fallback` | اولین نود زنده به‌ترتیب لیست را استفاده می‌کند | خیر | لیست اولویت‌دار |
 | `load-balance` | اتصال‌های جدید را بین نودها پخش می‌کند (`lb_strategy`) | خیر | IPهای چرخشی زیاد |
 
-گروه‌های `url-test` تنبل‌اند (`lazy: true`) و تلورانس ۱۰۰ms دارند. `fallback` و
-`load-balance` از URL/بازه‌ی health-check بدون تلورانس/lazy استفاده می‌کنند.
+گروه‌های `url-test` سیاست پرسرعت‌ترین را دنبال می‌کنند: `tolerance: 0`،
+`lazy: false` و `expected-status: 204`؛ یعنی در هر بازه‌ی سلامت به نود زنده با
+کمترین ms سوییچ می‌کنند. `fallback` و `load-balance` همان URL/بازه را دارند.
 
 ### فیلترها
 
@@ -501,17 +502,21 @@ filter: ""          # همه‌ی نودها
 
 ## ۹) آپدیت خودکار (کران)
 
-`./proxbox-cli autoupdate --install` یک خط کران‌تاب کاربر اضافه می‌کند:
+`./proxbox-cli autoupdate --install` **دو** خط کران‌تاب کاربر اضافه می‌کند:
 
 ```
-*/30 * * * * cd ~/proxbox && flock -n $HOME/proxbox/runtime/autoupdate.lock \
-  $HOME/proxbox/proxbox-cli update >>$HOME/proxbox/logs/autoupdate.log 2>&1 # proxbox-autoupdate
+*/30 * * * * cd ~/proxbox && flock -n .../runtime/autoupdate.lock \
+  ./proxbox-cli update --quiet >>logs/autoupdate.log 2>&1 # proxbox-autoupdate
+*/2  * * * * cd ~/proxbox && flock -n .../runtime/watchdog.lock \
+  ./proxbox-cli maintain --quiet >>logs/watchdog.log 2>&1 # proxbox-watchdog
 ```
 
-- مقدار `*/N` برابر `min(interval_seconds همه‌ی منابع) // 60` است، با سقف ۵۹.
+- مقدار `*/N` رفرش برابر `min(interval_seconds همه‌ی منابع) // 60` است، با سقف ۵۹.
+- مقدار `*/M` watchdog برابر `fastest.watchdog_minutes` (پیش‌فرض ۲) است و بین
+  رفرش‌های اشتراک، سرورهای مرده/کند را جایگزین می‌کند.
 - `flock -n` از اجرای هم‌زمان جلوگیری می‌کند.
 - خط برای کاربری نصب می‌شود که فرمان را اجرا کرده (root اگر `sudo`).
-- لاگ: `logs/autoupdate.log`.
+- لاگ‌ها: `logs/autoupdate.log` و `logs/watchdog.log`.
 - حذف: `./proxbox-cli autoupdate --remove`.
 - وضعیت: `./proxbox-cli autoupdate`.
 - رد کردن هنگام نصب: `./install.sh --no-autoupdate`.
@@ -613,8 +618,10 @@ git -c http.proxy=socks5h://127.0.0.1:2081 clone https://github.com/org/repo.git
 | `list` | `-v` | گروه‌ها، نود فعلی، تعداد نود؛ `-v` همه‌ی نودها را لیست می‌کند |
 | `switch` | `<group> <node>` | سوییچ دستی در گروه `select` |
 | `pick` | `[task] [--regex R]` | سریع‌ترین نود زنده؛ اگر تاریخچه خالی باشد تست گروه را اجرا می‌کند |
-| `update` | — | رفرش منابع، رفرش providerها، انتخاب خودکار |
-| `autoupdate` | `--install` / `--remove` | مدیریت کران‌جاب (بدون فلگ = وضعیت) |
+| `fastest` (`top`) | `[-n N] [--regex R] [--refresh] [--task T] [--pick T] [--index K] [--best-all]` | رتبه‌بندی سرورها بر اساس ms (کمترین اول)، نمایش و انتخاب تعاملی برای یک کانفیگ؛ خروجی `runtime/fastest.txt/yaml` |
+| `maintain` (`watchdog`) | `[--refresh] [--all] [--dry-run] [--quiet] [--json]` | اجرای فوری سیاست پرسرعت‌ترین: جایگزینی نود مرده در select و تست دوباره‌ی url-test/fallback |
+| `update` | `--quiet` | رفرش منابع، رفرش providerها، انتخاب دوباره‌ی سریع‌ترین نودهای زنده |
+| `autoupdate` | `--install` / `--remove` | مدیریت هر دو کران‌جاب (رفرش منابع + watchdog سریع‌ترین؛ بدون فلگ = وضعیت) |
 | `sources` | — | منابع، بازه‌ها، فایل‌های کش، تعداد نودها |
 | `test` | `--skip-direct` | IP خروجی هر تسک + IP مستقیم (۲ تلاش برای هر URL) |
 | `run` | `<task> -- <cmd...>` | proxychains4 برای یک تسک (name/port/index) |
@@ -654,8 +661,8 @@ proxy-groups:
     type: url-test
     url: https://www.gstatic.com/generate_204
     interval: 300
-    tolerance: 100
-    lazy: true
+    tolerance: 0
+    lazy: false
   # گونه‌های select / fallback / load-balance
 listeners:
   - {name: in-task1-eu,   type: mixed, listen: 127.0.0.1, port: 1081, proxy: task1-eu}
@@ -898,7 +905,7 @@ sha256sum bin/mihomo | awk '{print $1}' > bin/mihomo.sha256
 ### ۱۵.۱۰ تغییر رفتار health-check
 
 `general.health_check_url` / `health_check_interval` را تنظیم کن. برای گروه‌های
-`url-test`، `tolerance` (۱۰۰ms) و `lazy: true` در `configgen.py` ست می‌شوند؛
+`url-test`، `fastest.tolerance_ms` (0) و `fastest.lazy` (false) در `configgen.py` ست می‌شوند؛
 اگر تنظیم دیگری می‌خواهی همان تابع را تغییر بده.
 
 ---

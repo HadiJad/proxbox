@@ -54,6 +54,23 @@ general:
   health_check_interval: 300       # seconds between node health checks
 
 # ---------------------------------------------------------------------
+#  FASTEST-SERVER POLICY — سریع‌ترین سرورها (کمترین ms) همیشه انتخاب شوند
+#  Every task group prefers the ALIVE server with the lowest delay.
+#  `./proxbox-cli fastest` shows the ranking interactively; `maintain`
+#  (installed in cron by `autoupdate --install`) replaces dead/slow nodes.
+# ---------------------------------------------------------------------
+fastest:
+  enabled: true                    # enforce the fastest-server policy
+  tolerance_ms: 0                  # 0 = switch as soon as a faster node exists
+  lazy: false                      # false = url-test re-tests every interval
+  stale_after_seconds: 600         # re-test nodes without fresh latency after 10m
+  top_n: 15                        # servers kept in runtime/fastest.*
+  max_delay_ms: 0                  # ignore nodes slower than this (0 = no limit)
+  replace_slower: true             # replace a live but much slower select node
+  slower_margin_ms: 50             # replace only if the best is 50ms+ faster
+  watchdog_minutes: 2              # cron: check/replace dead nodes every 2 min
+
+# ---------------------------------------------------------------------
 #  TASKS — هر وظیفه = یک پورت mixed (SOCKS5+HTTP) + یک پورت SOCKS5 + یک گروه نود
 #  Every task creates:
 #    * a mixed (SOCKS5+HTTP) listener on 127.0.0.1:<port>
