@@ -139,6 +139,8 @@ proxbox/
 | `./proxbox-cli fastest --best-all` | pin every select group to its own fastest alive server |
 | `./proxbox-cli maintain` | apply the fastest policy now: replace dead/slow servers |
 | `./proxbox-cli update` | force-download the subscription now + re-pick fastest nodes |
+| `./proxbox-cli autoupdate --install` | install both cron jobs: source refresh (30 min) + fastest watchdog (2 min) |
+| `./proxbox-cli autoupdate` | show automatic refresh/watchdog status |
 | `./proxbox-cli test` | exit IP per port vs. direct IP |
 | `./proxbox-cli run task1-eu -- curl https://...` | run any command through that task's proxychains config |
 | `./proxbox-cli list-sources` | preview subscription contents (node count by country) |

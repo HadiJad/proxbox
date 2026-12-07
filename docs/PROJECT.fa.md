@@ -313,7 +313,28 @@ subscriptions:
 | `health_check_url` | str | `https://www.gstatic.com/generate_204` | آدرسی که از طریق هر نود تست می‌شود |
 | `health_check_interval` | int | `300` | فاصله‌ی health-check نودها (ثانیه) |
 
-### ۶.۴ `tasks:` — هسته
+### ۶.۴ `fastest:` — سیاست پرسرعت‌ترین سرور
+
+هر گروه `url-test` تولیدشده با `tolerance: 0`، `lazy: false` و
+`expected-status: 204` ساخته می‌شود؛ یعنی همیشه روی نود زنده با کمترین
+تاخیر اندازه‌گیری‌شده قرار می‌گیرد. `./proxbox-cli fastest` از همان تاریخچه‌ی
+سلامت استفاده می‌کند و سرورها را بر اساس ms رتبه‌بندی می‌کند؛
+`./proxbox-cli maintain` (که در کران هم نصب می‌شود) نودهای مرده یا خیلی کند را
+جایگزین می‌کند.
+
+| فیلد | نوع | پیش‌فرض | معنی |
+|---|---|---|---|
+| `enabled` | bool | `true` | اعمال سیاست پرسرعت‌ترین سرور |
+| `tolerance_ms` | int | `0` | تحمل `url-test`؛ ۰ = به‌محض وجود نود سریع‌تر سوییچ کن |
+| `lazy` | bool | `false` | `false` = هر بازه دوباره تست کن، نه فقط هنگام استفاده |
+| `stale_after_seconds` | int | `600` | تاخیر قدیمی‌تر از این مقدار ناشناخته تلقی و دوباره تست می‌شود |
+| `top_n` | int | `15` | تعداد سرورهای `runtime/fastest.txt` و `runtime/fastest.yaml` |
+| `max_delay_ms` | int | `0` | سرورهای کندتر از این مقدار نادیده گرفته شوند؛ ۰ = بی‌نهایت |
+| `replace_slower` | bool | `true` | جایگزینی نود زنده ولی خیلی کند در گروه‌های `select` |
+| `slower_margin_ms` | int | `50` | حداقل بهبود لازم برای جایگزینی یک نود زنده |
+| `watchdog_minutes` | int | `2` | بازه‌ی کران برای جایگزینی سرور مرده/کند |
+
+### ۶.۵ `tasks:` — هسته
 
 هر تسک این‌ها را تولید می‌کند:
 
@@ -361,7 +382,7 @@ subscriptions:
 ./px 16 curl -s https://api.ipify.org
 ```
 
-### ۶.۵ `shadowsocks:` (میان‌بر اختیاری برای سرورهای خودت)
+### ۶.۶ `shadowsocks:` (میان‌بر اختیاری برای سرورهای خودت)
 
 ```yaml
 shadowsocks:
@@ -385,7 +406,7 @@ shadowsocks:
 > نودهای اشتراک رایگان خودشان Shadowsocks هستند. mihomo نقش `ss-client` محلی
 > را دارد؛ نیازی به نصب `shadowsocks-libev` روی سرور نداری.
 
-### ۶.۶ `static_proxies:` (دیکشنری کامل mihomo، اختیاری)
+### ۶.۷ `static_proxies:` (دیکشنری کامل mihomo، اختیاری)
 
 هر پروتکلی که mihomo پشتیبانی می‌کند (`ss`، `vmess`، `vless`، `trojan`،
 `hysteria2`، …). مثال:
@@ -847,7 +868,7 @@ task1-eu	1081	2081
 
 ### ۱۵.۳ افزودن سرور Shadowsocks خودت
 
-`shadowsocks:` را پر کن (بخش ۶.۵)، سپس:
+`shadowsocks:` را پر کن (بخش ۶.۶)، سپس:
 
 ```bash
 ./proxbox-cli setup && ./proxbox-cli restart

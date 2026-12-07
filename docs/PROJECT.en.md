@@ -307,7 +307,27 @@ subscriptions:
 | `health_check_url` | str | `https://www.gstatic.com/generate_204` | URL tested through each node |
 | `health_check_interval` | int | `300` | seconds between node health checks |
 
-### 6.4 `tasks:` — the core
+### 6.4 `fastest:` — fastest-server policy
+
+Every generated `url-test` group uses `tolerance: 0`, `lazy: false` and
+`expected-status: 204`, so it always converges on the alive node with the
+lowest measured delay. `./proxbox-cli fastest` reads the same health history
+and ranks servers by ms; `./proxbox-cli maintain` (also installed in cron)
+repairs dead or much slower nodes.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | bool | `true` | enforce the fastest-server policy |
+| `tolerance_ms` | int | `0` | `url-test` tolerance; 0 = switch as soon as a faster node exists |
+| `lazy` | bool | `false` | `false` = re-test every interval, not only on first use |
+| `stale_after_seconds` | int | `600` | a latency older than this is treated as unknown and re-tested |
+| `top_n` | int | `15` | servers kept in `runtime/fastest.txt` and `runtime/fastest.yaml` |
+| `max_delay_ms` | int | `0` | ignore servers slower than this; 0 = no limit |
+| `replace_slower` | bool | `true` | replace a live but much slower node in `select` groups |
+| `slower_margin_ms` | int | `50` | minimum improvement before replacing a live node |
+| `watchdog_minutes` | int | `2` | cron interval for dead/slow replacement |
+
+### 6.5 `tasks:` — the core
 
 Each task produces:
 
@@ -355,7 +375,7 @@ Then:
 ./px 16 curl -s https://api.ipify.org
 ```
 
-### 6.5 `shadowsocks:` (optional shortcut for own servers)
+### 6.6 `shadowsocks:` (optional shortcut for own servers)
 
 ```yaml
 shadowsocks:
@@ -378,7 +398,7 @@ These become mihomo `type: ss` proxies named `my-ss-server`, are added to
 > The free subscription nodes are already Shadowsocks. mihomo is their local
 > `ss-client`; you do **not** need `shadowsocks-libev` on the server.
 
-### 6.6 `static_proxies:` (optional full mihomo dicts)
+### 6.7 `static_proxies:` (optional full mihomo dicts)
 
 Any protocol mihomo supports (`ss`, `vmess`, `vless`, `trojan`, `hysteria2`, …).
 Example:
@@ -840,7 +860,7 @@ automatically use it; `px` continues to use the mixed port.
 
 ### 15.3 Add your own Shadowsocks server
 
-Fill `shadowsocks:` (see §6.5), then:
+Fill `shadowsocks:` (see §6.6), then:
 
 ```bash
 ./proxbox-cli setup && ./proxbox-cli restart

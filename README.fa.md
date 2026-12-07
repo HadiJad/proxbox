@@ -142,8 +142,8 @@ proxbox/
 | `./proxbox-cli list -v` | نام تک‌تک نودهای هر گروه |
 | `./proxbox-cli switch task3-manual "NODE-NAME"` | انتخاب دستی نود در گروه select |
 | `./proxbox-cli update` | دانلود فوری همه‌ی منابع + رفرش پروکسی‌های mihomo |
-| `./proxbox-cli autoupdate --install` | نصب کران‌جاب آپدیت خودکار (پیش‌فرض: هر ۳۰ دقیقه) |
-| `./proxbox-cli autoupdate --remove` | حذف کران‌جاب آپدیت خودکار |
+| `./proxbox-cli autoupdate --install` | نصب هر دو کران‌جاب: رفرش منابع (هر ۳۰ دقیقه) + watchdog سریع‌ترین (هر ۲ دقیقه) |
+| `./proxbox-cli autoupdate --remove` | حذف هر دو کران‌جاب خودکار |
 | `./proxbox-cli sources` | لیست منابع + بازه‌ی آپدیت + تعداد نود کش‌شده |
 | `./proxbox-cli test` | IP خروجی هر پورت در برابر IP مستقیم |
 | `./proxbox-cli run task1-eu -- curl https://...` | اجرای هر فرمان از مسیر proxychains4 همان task |
@@ -318,8 +318,10 @@ git -c http.proxy=socks5h://127.0.0.1:2081 clone https://github.com/org/repo.git
   `interval_seconds` (پیش‌فرض ۳۰ دقیقه) `proxbox-cli update` را اجرا می‌کند؛
   منابع با پایتون دانلود و در `runtime/providers/*.yaml` کش می‌شوند و mihomo
   از همان فایل محلی می‌خواند (مقاوم در برابر timeout های Cloudflare).
-  نصب/حذف دستی: `./proxbox-cli autoupdate --install` /
-  `./proxbox-cli autoupdate --remove` — وضعیت: `./proxbox-cli autoupdate`.
+  دو کران‌جاب خودکار نصب می‌شود: رفرش منابع هر ۳۰ دقیقه و watchdog
+  جایگزینی سرور مرده/کند هر ۲ دقیقه. نصب/حذف دستی:
+  `./proxbox-cli autoupdate --install` / `./proxbox-cli autoupdate --remove`
+  — وضعیت: `./proxbox-cli autoupdate`.
   برای آپدیت فوری: `./proxbox-cli update`.
 
 محدودیت‌های proxychains4 (مستقل از این پروژه):
