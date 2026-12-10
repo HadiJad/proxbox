@@ -1,6 +1,12 @@
 # ProxBox generated proxychains config — DO NOT EDIT BY HAND.
 # Source of truth: settings.yaml  →  regenerate with: ./proxbox-cli setup
-# Usage: proxychains4 -f ${CONF_PATH} <your command>
+# Task: ${TASK_NAME} (#${TASK_INDEX}) — mixed SOCKS5+HTTP port ${PORT}
+# Usage (any directory, after install.sh):
+#     proxychains4 -f runtime/proxychains/${TASK_NAME}.conf <your command>
+#     proxychains4 -f ${TASK_NAME}.conf <your command>
+#     proxychains4 --task ${TASK_NAME} <your command>
+# Current node + latency (ms): ./proxbox-cli configs
+# Absolute config path: ${CONF_PATH}
 
 strict_chain
 proxy_dns

@@ -1,12 +1,17 @@
-"""Generate all runtime configuration from settings.yaml:
+"""Generate every runtime file from settings.yaml:
 
-* runtime/config.yaml               → mihomo home config (providers, groups, listeners)
-* runtime/proxychains/<task>.conf   → ready-made proxychains4 config per task
-* runtime/tasks.tsv                 → name / mixed port / socks port table
-* runtime/aliases.sh               → shell functions (px1, sx1, ...)
-* bin/aliases/pxN, bin/aliases/sxN  → drop-in executables for any shell
+* runtime/config.yaml                mihomo home config (providers, groups, listeners)
+* runtime/proxychains/<task>.conf    proxychains4 config per task/layer/protocol
+* runtime/tasks.tsv                  name / mixed port / socks port table
+* runtime/aliases.sh                 shell functions (px1, sx1, ...)
+* bin/aliases/pxN, bin/aliases/sxN   drop-in executables for any shell
+
+The heavy lifting (which providers, which layers, which combined tasks) is
+already done by ``settings.load_settings``.  This module only turns the
+expanded task list into mihomo YAML and per-task proxychains files.
 """
 from string import Template
+
 import yaml
 
 from .paths import (
@@ -20,8 +25,15 @@ from .paths import (
     TASKS_FILE,
     ensure_dirs,
 )
-from .settings import SettingsError, load_settings, subscription_sources
+from .settings import (
+    SettingsError,
+    load_settings,
+    protocol_provider_names,
+    subscription_sources,
+)
 
+
+# ------------------------------------------------------------------ proxies
 
 def build_static_proxies(s: dict) -> list[dict]:
     """Combine `static_proxies` (full mihomo dicts) and `shadowsocks` shortcuts."""
@@ -50,85 +62,195 @@ def build_static_proxies(s: dict) -> list[dict]:
     return proxies
 
 
-def build_mihomo_config(s: dict) -> dict:
-    """Map settings.yaml → a mihomo configuration dict."""
+def _layer_proxy_name(layer_name: str) -> str:
+    return f"layer-{layer_name}-node"
+
+
+def build_layer_proxies(s: dict) -> list[dict]:
+    """Build the mihomo proxy entries for socks5 / WireGuard layers."""
+    proxies: list[dict] = []
+    for name, layer in (s.get("layers") or {}).items():
+        if not layer.get("enabled"):
+            continue
+        kind = layer.get("kind", "socks5")
+        if kind == "protocol":
+            continue
+        if kind == "auto":
+            from .warp import profile_proxy
+
+            kind = "wireguard" if profile_proxy(s, layer) else "socks5"
+
+        if kind == "wireguard":
+            from .warp import profile_proxy
+
+            proxy = profile_proxy(s, layer)
+            if not proxy:
+                raise SettingsError(
+                    f"layers.{name}: kind 'wireguard' needs a wgcf profile. "
+                    "Run: ./proxbox-cli warp --setup  (or set layers.warp.wg_profile)"
+                )
+            proxy["name"] = _layer_proxy_name(name)
+            proxies.append(proxy)
+            continue
+
+        proxy = {
+            "name": _layer_proxy_name(name),
+            "type": "socks5",
+            "server": layer.get("server") or "127.0.0.1",
+            "port": int(layer.get("port") or 0),
+            "udp": bool(layer.get("udp", False)),
+        }
+        if layer.get("username"):
+            proxy["username"] = layer["username"]
+        if layer.get("password"):
+            proxy["password"] = layer["password"]
+        proxies.append(proxy)
+    return proxies
+
+
+# ---------------------------------------------------------------- providers
+
+def _provider_name(path_base: str, layer: str) -> str:
+    return f"{path_base}__{layer}"
+
+
+def build_provider_configs(s: dict) -> dict:
+    """Every provider mihomo needs, including per-layer chained clones."""
+    gen = s["general"]
+    health = {
+        "enable": True,
+        "url": gen["health_check_url"],
+        "interval": gen["health_check_interval"],
+        "lazy": True,
+        "expected-status": 204,
+    }
+
+    known = [src["name"] for src in subscription_sources(s)] + protocol_provider_names(s)
+    providers: dict[str, dict] = {}
+    for name in known:
+        providers[name] = {
+            "type": "file",
+            "path": str(PROVIDERS_DIR / f"{name}.yaml"),
+            "health-check": dict(health),
+        }
+
+    # A chained task uses providers named `<base>__<layer>` with the very same
+    # provider file but a `dialer-proxy` pointing at the layer group.
+    for task in s["tasks"]:
+        if task.get("kind") != "chain":
+            continue
+        layer = task.get("layer")
+        if not layer:
+            continue
+        for provider_name in task.get("providers") or []:
+            if provider_name in providers:
+                continue
+            base = provider_name.rsplit("__", 1)[0]
+            if base not in known:
+                continue
+            providers[provider_name] = {
+                "type": "file",
+                "path": str(PROVIDERS_DIR / f"{base}.yaml"),
+                "dialer-proxy": f"layer-{layer}",
+                "health-check": dict(health),
+            }
+    return providers
+
+
+# ------------------------------------------------------------------ groups
+
+def _group_type(task: dict, gen: dict, fast: dict) -> dict:
+    """Return the strategy-specific fields of a proxy group."""
+    strategy = task["strategy"]
+    if strategy in ("url-test", "fallback"):
+        g = {
+            "type": strategy,
+            "url": gen["health_check_url"],
+            "interval": gen["health_check_interval"],
+        }
+        if strategy == "url-test":
+            g.update(
+                tolerance=int(fast.get("tolerance_ms", 0)),
+                lazy=bool(fast.get("lazy", False)),
+            )
+            if fast.get("enabled", True):
+                g["expected-status"] = 204
+        return g
+    if strategy == "load-balance":
+        return {
+            "type": "load-balance",
+            "url": gen["health_check_url"],
+            "interval": gen["health_check_interval"],
+            "strategy": task.get("lb_strategy", "round-robin"),
+        }
+    return {"type": "select"}
+
+
+def _build_group(task: dict, s: dict, static_names: list[str]) -> dict:
     gen = s["general"]
     fast = s.get("fastest") or {}
-    fast_enabled = bool(fast.get("enabled", True))
-    tolerance = int(fast.get("tolerance_ms", 0)) if fast_enabled else 100
-    lazy = bool(fast.get("lazy", False)) if fast_enabled else True
-    tasks = s["tasks"]
-    proxies = build_static_proxies(s)
-    proxy_names = [p["name"] for p in proxies]
+    g = {"name": task["name"]}
+    g.update(_group_type(task, gen, fast))
 
-    groups, listeners = [], []
-    for t in tasks:
-        g = {"name": t["name"], "include-all-providers": True}
-        if t.get("filter"):
-            g["filter"] = t["filter"]
-        if proxy_names:
-            # your own SS/static servers are selectable in every group
-            g["proxies"] = list(proxy_names)
+    if task.get("kind") == "layer":
+        layer = s["layers"][task["layer"]]
+        if layer.get("kind") == "protocol":
+            if task.get("filter"):
+                g["filter"] = task["filter"]
+            g["use"] = list(task.get("providers") or [])
+        else:
+            g["proxies"] = [_layer_proxy_name(task["layer"]), "DIRECT"]
+        return g
 
-        strategy = t["strategy"]
-        if strategy in ("url-test", "fallback"):
-            g.update(
-                type=strategy,
-                url=gen["health_check_url"],
-                interval=gen["health_check_interval"],
-            )
-            if strategy == "url-test":
-                # tolerance 0 + lazy false = always switch to the lowest-ms
-                # alive node, as soon as health history says it is faster.
-                g.update(tolerance=tolerance, lazy=lazy)
-                if fast_enabled:
-                    g["expected-status"] = 204
-        elif strategy == "load-balance":
-            g.update(
-                type="load-balance",
-                url=gen["health_check_url"],
-                interval=gen["health_check_interval"],
-                strategy=t.get("lb_strategy", "round-robin"),
-            )
-        else:  # select
-            g.update(type="select")
-        groups.append(g)
+    if task.get("filter"):
+        g["filter"] = task["filter"]
+    if task.get("providers"):
+        g["use"] = list(task["providers"])
+    # User-owned static proxies are selectable in direct (non-chained) tasks.
+    # Never add them to protocol/layer groups: those are named after their
+    # provider (proto-vmess, ...) and mihomo rejects a group that both has
+    # `proxies` and shares its name with a provider ("duplicate provider name").
+    if static_names and task.get("kind") == "task":
+        g["proxies"] = list(static_names)
+    return g
 
+
+# ---------------------------------------------------------------- mihomo cfg
+
+def build_mihomo_config(s: dict) -> dict:
+    """Map expanded settings.yaml → a mihomo configuration dict."""
+    gen = s["general"]
+    static = build_static_proxies(s)
+    # Layer bridges are infrastructure: they are used as dialers and in their
+    # own layer-<name> group, never injected into task groups (that would
+    # bypass country filters and pick the layer instead of a real node).
+    layer_proxies = build_layer_proxies(s)
+    static_names = [p["name"] for p in static]
+
+    groups = [_build_group(task, s, static_names) for task in s["tasks"]]
+    proxies = static + layer_proxies
+    listeners = []
+    for task in s["tasks"]:
         listeners.append(
             {
-                "name": f"in-{t['name']}",
+                "name": f"in-{task['name']}",
                 "type": "mixed",  # SOCKS5 + HTTP on one port
                 "listen": gen["listen"],
-                "port": t["port"],
-                "proxy": t["name"],  # bind this port directly to the group
+                "port": task["port"],
+                "proxy": task["name"],  # bind this port directly to the group
             }
         )
-        if t.get("socks_port"):
+        if task.get("socks_port"):
             listeners.append(
                 {
-                    "name": f"socks-{t['name']}",
+                    "name": f"socks-{task['name']}",
                     "type": "socks",  # SOCKS5-only port (for ALL_PROXY / sx)
                     "listen": gen["listen"],
-                    "port": t["socks_port"],
-                    "proxy": t["name"],
+                    "port": task["socks_port"],
+                    "proxy": task["name"],
                     "udp": True,
                 }
             )
-
-    providers = {}
-    for src in subscription_sources(s):
-        provider = {
-            "type": "file",
-            "path": str(PROVIDERS_DIR / f"{src['name']}.yaml"),
-            "health-check": {
-                "enable": True,
-                "url": gen["health_check_url"],
-                "interval": gen["health_check_interval"],
-                "lazy": True,
-                "expected-status": 204,
-            },
-        }
-        providers[src["name"]] = provider
 
     cfg = {
         "mode": "rule",
@@ -136,7 +258,7 @@ def build_mihomo_config(s: dict) -> dict:
         "allow-lan": False,
         "external-controller": f"{gen['controller_host']}:{gen['controller_port']}",
         "secret": gen["controller_secret"],
-        "proxy-providers": providers,
+        "proxy-providers": build_provider_configs(s),
         "proxy-groups": groups,
         "listeners": listeners,
         # listeners above use `proxy:` binding and never hit the rules engine;
@@ -170,6 +292,14 @@ def _write_aliases(s: dict) -> list[str]:
         'sx()  { "$PROXBOX_ROOT/sx" "$@"; }',
         'pxip() { "$PROXBOX_ROOT/px" "${1:-1}" curl -s --max-time 20 https://api.ipify.org; echo; }',
         'pxlist() { "$PROXBOX_ROOT/proxbox-cli" status; }',
+        # every config view shows the live node + latency (ms)
+        'pxconfigs() { "$PROXBOX_ROOT/proxbox-cli" configs "$@"; }',
+        'pxfastest() { "$PROXBOX_ROOT/proxbox-cli" fastest "$@"; }',
+        'pxlayers() { "$PROXBOX_ROOT/proxbox-cli" layers "$@"; }',
+        'pxprotocols() { "$PROXBOX_ROOT/proxbox-cli" protocols "$@"; }',
+        'pxselftest() { "$PROXBOX_ROOT/proxbox-cli" selftest "$@"; }',
+        'pxupdate() { "$PROXBOX_ROOT/update.sh" "$@"; }',
+        'pxupgrade() { "$PROXBOX_ROOT/update.sh" "$@"; }',
         "",
     ]
 
@@ -224,9 +354,14 @@ def generate_configs(settings_path=None) -> list:
     PROVIDERS_DIR.mkdir(parents=True, exist_ok=True)
     s = load_settings(settings_path)
 
-    # make sure every provider has at least an (empty) file so mihomo starts
+    # make sure every base and protocol provider has an (empty) file so mihomo
+    # can start before the first download.
     for src in subscription_sources(s):
         p = PROVIDERS_DIR / f"{src['name']}.yaml"
+        if not p.exists():
+            p.write_text("proxies: []\n", encoding="utf-8")
+    for name in protocol_provider_names(s):
+        p = PROVIDERS_DIR / f"{name}.yaml"
         if not p.exists():
             p.write_text("proxies: []\n", encoding="utf-8")
 
@@ -235,16 +370,34 @@ def generate_configs(settings_path=None) -> list:
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
         yaml.safe_dump(cfg, f, allow_unicode=True, sort_keys=False, default_flow_style=False)
 
-    # 2) proxychains config per task
+    # 2) proxychains config per task/layer/protocol
     tmpl = Template(PROXYCHAINS_TMPL.read_text(encoding="utf-8"))
     written = [str(CONFIG_FILE)]
-    for t in s["tasks"]:
+    for index, t in enumerate(s["tasks"], 1):
         out = PROXYCHAINS_DIR / f"{t['name']}.conf"
         out.write_text(
-            tmpl.substitute(CONF_PATH=out, LISTEN=s["general"]["listen"], PORT=t["port"]),
+            tmpl.substitute(
+                CONF_PATH=out,
+                LISTEN=s["general"]["listen"],
+                PORT=t["port"],
+                TASK_NAME=t["name"],
+                TASK_INDEX=index,
+            ),
             encoding="utf-8",
         )
         written.append(str(out))
+
+    # 2b) live configuration snapshot (current node + latency in ms).
+    # Best effort: at setup time mihomo may not be running yet.
+    try:
+        from . import views
+
+        data = views.write_snapshot(s)
+        if data.get("rows"):
+            written.append(str(views.CONFIGS_TSV))
+            written.append(str(views.CONFIGS_JSON))
+    except Exception:  # noqa: BLE001 — snapshot is informational only
+        pass
 
     # 3) port table + aliases
     written.append(_write_tasks_tsv(s))

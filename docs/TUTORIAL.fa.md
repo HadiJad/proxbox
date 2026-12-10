@@ -17,17 +17,26 @@
 3. کانفیگ‌ها از `settings.yaml` تولید شدند: `runtime/config.yaml` و سه کانفیگ proxychains.
 4. `proxychains4` در صورت نبود نصب شد.
 5. اگر با sudo اجرا کرده بودید: سرویس systemd نصب و فعال شد (اجرای خودکار پس از ریبوت).
-6. mihomo اجرا شد، subscription سایتمر دانلود شد و تست اولیه گرفته شد.
+6. دستورهای جهانی (`proxychains4`، `px`، `sx`، `proxbox` و ...) و سیم‌لینک‌های
+   سازگاری `~/proxbox` و `~/proxybox` نصب شدند، پس از **هر پوشه‌ای** کار می‌کنند.
+7. mihomo اجرا شد، همه‌ی منابع رایگان settings.yaml (پیش‌فرض ۹ منبع) دانلود شد،
+   providerهای هر پروتکل ساخته شد و تست اولیه گرفته شد.
 
 اگر هنوز نصب نکرده‌اید: `./install.sh` (یا `sudo ./install.sh`).
 
 ## گام ۱ — ببینید همه‌چیز سالم است
 
 ```bash
-./proxbox-cli status
+./proxbox-cli status        # پورت‌ها + نود فعلی + سرعت (ms)، سریع‌ترین اول
+./proxbox-cli configs       # همه‌ی کانفیگ‌ها + نود + سرعت (ms)
 ./proxbox-cli doctor
-./proxbox-cli test
+./proxbox-cli test          # IP خروجی + زمان رفت‌وبرگشت (ms)
 ```
+
+`configs` فایل‌های `runtime/configs.tsv` و `runtime/configs.json` را می‌نویسد؛
+`px -l` و `sx -l` همین اسنپ‌شات را می‌خوانند، پس جدول میان‌برها هم نود فعلی و
+سرعت ms را نشان می‌دهد، مرتب‌شده بر اساس ms (سریع‌ترین اول) و همراه id تسک
+برای `px`/`sx` (`configs --refresh` سرعت را همین حالا دوباره تست می‌کند).
 
 انتظار: هر سه پورت `listening`؛ در `test` باید IP خروجی هر task با IP مستقیم
 سرور فرق کند. مثال واقعی از تست این پروژه:
@@ -47,8 +56,19 @@ proxychains4 -f runtime/proxychains/task1-eu.conf curl -s https://api.ipify.org
 
 باید همان IP که `./proxbox-cli test` برای task1 نشان داد را ببینید.
 
+دستور بالا بعد از `install.sh` از **هر پوشه‌ای** کار می‌کند (رَپِر مسیر نسبی
+`-f` را نسبت به ریشه‌ی پروژه حل می‌کند). این‌ها هم مجازند:
+
+```bash
+proxychains4 -f task1-eu.conf curl -s https://api.ipify.org
+proxychains4 --task task1-eu curl -s https://api.ipify.org
+~/proxybox/proxychains4 -f runtime/proxychains/task1-eu.conf curl -s ...
+proxychains4 --help-tasks          # جدول taskها
+```
+
 > نکته: `-f` یعنی «از این کانفیگ استفاده کن»؛ فایل `/etc/proxychains4.conf`
-> سیستم شما هیچ‌وقت تغییر نمی‌کند.
+> سیستم شما هیچ‌وقت تغییر نمی‌کند — رَپِر فقط مسیر نسبی را حل می‌کند و بعد
+> باینری واقعی `/usr/bin/proxychains4` را `exec` می‌کند.
 
 ## گام ۳ — الگوی استفاده برای «هر کار، یک سرور»
 
@@ -74,7 +94,7 @@ proxychains4 -f runtime/proxychains/task3-manual.conf ssh user@target.example
 ./px -l                                   # لیست taskها
 ./px 1 curl -s https://api.ipify.org      # proxychains4
 ./sx 1 curl -s https://api.ipify.org      # SOCKS5
-source ./aliases.sh                       # px1..px15 و sx1..sx15 در همین شل
+source ./aliases.sh                       # px1..pxN و sx1..sxN در همین شل
 px4 curl -s https://api.ipify.org         # task4-us
 ```
 
@@ -84,6 +104,31 @@ px4 curl -s https://api.ipify.org         # task4-us
 curl --socks5-hostname 127.0.0.1:1081 https://api.ipify.org
 git -c http.proxy=socks5://127.0.0.1:1081 clone ...
 ```
+
+## گام ۳ب — پروتکل‌ها و لایه‌های رایگان
+
+هشت کانفیگ پروتکلی خودکار ساخته می‌شوند:
+
+```bash
+./proxbox-cli protocols          # تعداد نود + سریع‌ترین نود/ms هر پروتکل
+./proxbox-cli configs            # proto-reality (:1101)، proto-vless (:1102) و ...
+curl -x http://127.0.0.1:1101 https://api.ipify.org   # Reality (مقاوم به DPI)
+```
+
+چهار لایه‌ی اختیاری Tor، WARP، تونل DNS و inbound SOCKS محلی V2Ray/Xray هم
+هم مستقل و هم ترکیبی با همه‌ی تسک‌ها کار می‌کنند:
+
+```bash
+./proxbox-cli layers                 # نقطه‌ی اتصال، باز/بسته، ms، تعداد کانفیگ ترکیبی
+./proxbox-cli layers --start tor     # اگر start_command تنظیم کرده باشید
+./proxbox-cli warp --setup           # پروفایل رایگان WARP WireGuard (wgcf)
+./proxbox-cli selftest               # منابع + پروتکل‌ها + لایه‌ها + IP خروجی
+```
+
+با `layers.tor.enabled: auto` (پیش‌فرض) و Tor روشن روی `:9050`، دستور `setup`
+کانفیگ‌های `task1-eu-via-tor`، `proto-reality-via-tor` و ... را هر کدام با پورت
+و ms مستقل می‌سازد. لایه‌های نصب‌نشده با خیال راحت نادیده گرفته می‌شوند.
+جدول پورت‌ها و روش راه‌اندازی WARP/DNS/V2Ray در بخش ۱۶ فایل README است.
 
 ## گام ۴ — انتخاب دستی نود (گروه select)
 
@@ -104,7 +149,17 @@ git -c http.proxy=socks5://127.0.0.1:1081 clone ...
 | تست دوباره و نمایش ۲۵ سرور برتر | `./proxbox-cli fastest -n 25 --refresh` |
 | اتصال سریع‌ترین سرور به یک task | `./proxbox-cli fastest --pick task2-fastest --index 1` |
 | جایگزینی فوری سرورهای مرده/کند | `./proxbox-cli maintain` |
+| دیدن همه‌ی کانفیگ‌ها + نود + ms | `./proxbox-cli configs` |
+| تعداد نود و سریع‌ترین ms هر پروتکل | `./proxbox-cli protocols` |
+| وضعیت لایه‌ها (Tor/WARP/DNS/V2Ray) | `./proxbox-cli layers` |
+| تست کامل سرتاسری | `./proxbox-cli selftest --quick` |
+| اجرا بدون اینترنت | `./proxbox-cli setup --offline` |
+| ذخیره‌ی کش آفلاین | `./proxbox-cli seed --export --limit 80` |
+| تست مجدد سرعت همین حالا | `./proxbox-cli configs --refresh` |
 | آپدیت فوری subscription | `./proxbox-cli update` |
+| بروزرسانی خود ProxBox | `./update.sh` / `./install.sh --update` |
+| بازسازی بدون git pull | `./install.sh --refresh` |
+| فقط بررسی بروزرسانی | `./update.sh --check` (exit 2 = بروزرسانی هست) |
 | نصب آپدیت خودکار (کران) | `./proxbox-cli autoupdate --install` |
 | وضعیت آپدیت خودکار | `./proxbox-cli autoupdate` |
 | لیست منابع و تعداد نود | `./proxbox-cli sources` |
@@ -160,24 +215,38 @@ static_proxies:
 | همه‌ی نودها timeout | IP سرور شما برای نودهای پابلیک مسدود است؛ `filter` را عوض کنید |
 | پورت گوش نمی‌دهد | `tail -50 logs/mihomo.log` + چک YAML و تکراری‌نبودن پورت |
 | proxychains خروجی نمی‌دهد | `quiet_mode` را در قالب `templates/proxychains.conf.tmpl` موقتاً حذف کنید و `setup && restart` |
+| `proxychains4` از پوشه‌ی دیگر می‌گوید config not found | `./proxbox-cli shims` (یا `./install.sh --shims-only`) |
+| `proxychains4` هنوز همان باینری apt است | `hash -r` بزنید یا شل جدید باز کنید؛ `command -v proxychains4` باید `/usr/local/bin` یا `~/.local/bin` را نشان دهد |
+| `ms n/a` در `configs` | mihomo خاموش است یا نود history سلامت ندارد: `./proxbox-cli start` و بعد `./proxbox-cli configs --refresh` |
+| `update.sh` از pull امتناع می‌کند | تغییرات محلی را commit کنید یا `./update.sh --stash` بزنید |
+| لایه‌ای در `layers` باز نیست | سرویس محلی‌اش را بالا بیاورید (`apt install tor`، `warp --setup`، dnstt-client، xray) یا `enabled: false` بگذارید |
+| نصب/اجرا بدون اینترنت | `./install.sh --offline` و `./proxbox-cli setup --offline`؛ به `bin/mihomo`، `./venv` و `seeds/providers/` نیاز دارد |
 | سرویس systemd مشکل دارد | `journalctl -u proxbox -e` |
 
 ## گام ۹ — حذف کامل (اگر لازم شد)
 
 ```bash
-./uninstall.sh          # توقف سرویس + حذف کامل پوشه (سوال می‌کند)
+./uninstall.sh                # توقف سرویس + حذف کامل پوشه (سوال می‌کند)
+./uninstall.sh --yes          # بدون سوال
+./uninstall.sh --shims-only   # فقط دستورهای جهانی/سیم‌لینک‌ها حذف شوند
 ```
+
+حذف‌کننده شیم‌های جهانی، سیم‌لینک‌های `~/proxbox` و `~/proxybox` و بلوک PATH
+که خودش اضافه کرده را هم پاک می‌کند.
 
 ---
 
 ## خلاصه‌ی جعبه‌ابزار
 
 ```
-./install.sh --no-start | --no-systemd | --force-download   ← نصب
-./proxbox-cli  setup|start|stop|restart|status|list|switch|pick|update|sources|test|run|list-sources|doctor|where
+./install.sh --no-start | --no-systemd | --no-global | --force-download   ← نصب
+./install.sh --update | --refresh | --check-update | --shims-only          ← بروزرسانی
+./update.sh [--check|--stash]                                              ← بروزرسانی خودکار
+./proxbox-cli  setup|start|stop|restart|status|configs|list|switch|pick|update|upgrade|shims|test|run|sources|doctor|where
+proxychains4 -f runtime/proxychains/<task>.conf <command>   ← استفاده‌ی نهایی (هر پوشه‌ای)
 ./px  <task|port|index>  <command>      ← proxychains4 (۱۵ task، پورت 1081-1095)
 ./sx  <task|port|index>  <command>      ← SOCKS5      (پورت 2081-2095)
-source ./aliases.sh                     ← px1..px15 / sx1..sx15
+source ./aliases.sh                     ← px1..pxN / sx1..sxN
 ```
 
 **یادآوری امنیتی:** نودهای سایتمر پابلیک هستند — برای کار حساس (پسورد، بانک،

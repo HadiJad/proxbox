@@ -4,8 +4,12 @@ A self-contained, isolated bundle of **mihomo** (the Clash.Meta kernel, free
 and open source) wired to the **Shadowmere** auto-updating free Shadowsocks
 subscription, plus ready-made **proxychains4** configs — one per task.
 
-> Version: 1.0.1 — bundled binary: mihomo v1.19.34 (linux amd64; the arm64
+> Version: 1.1.0 — bundled binary: mihomo v1.19.34 (linux amd64; the arm64
 > build is downloaded automatically at install time)
+>
+> **New in 1.1:** global `proxychains4`/`px`/`sx`/`proxbox` commands (run from
+> any directory, including `~/proxybox/proxychains4`), latency in **ms** in
+> every config view, and a self-updater (`./update.sh`).
 
 ---
 
@@ -38,7 +42,8 @@ your tools ───┼── proxychains4 -f runtime/proxychains/task2-fastest.
 |---|---|
 | Python environment | All tooling runs inside the project's own `venv/`; no packages are added to the system Python (no global pip, no `--break-system-packages`) |
 | mihomo binary | Lives in `bin/` inside the project; nothing is copied to `/usr/bin` or `/usr/local/bin` |
-| proxychains configs | Generated per task under `runtime/proxychains/` and used with `-f`; the system `/etc/proxychains4.conf` is **never touched** |
+| proxychains configs | Generated per task under `runtime/proxychains/` and used with `-f`; the system `/etc/proxychains4.conf` is **never touched**. The project wrapper only resolves project-relative `-f` paths and then `exec`s the real `/usr/bin/proxychains4` |
+| Global commands (explicitly requested) | `install.sh` links `proxychains4`, `px`, `sx`, `proxbox`, `proxbox-update`, `opx` into `/usr/local/bin` (with sudo) or `~/.local/bin`, and creates `~/proxbox` + `~/proxybox` compatibility symlinks. `--no-global` skips this; `./uninstall.sh` removes it |
 | System-level changes (only these) | 1) the apt package `proxychains4` is installed if missing, 2) when `install.sh` runs with root/sudo, one unit file `/etc/systemd/system/proxbox.service` is created (removed by `uninstall.sh`) |
 | Firewall | Nothing to open; everything stays on loopback |
 
@@ -51,15 +56,16 @@ your tools ───┼── proxychains4 -f runtime/proxychains/task2-fastest.
 ## 4) Installation
 
 ```bash
-tar xzf proxbox-1.0.0.tar.gz
+tar xzf proxbox-1.1.0.tar.gz
 cd proxbox
 ./install.sh
 ```
 
 That's it. `install.sh` verifies the bundled binary (sha256), creates the
 isolated venv, installs python deps into it, installs `proxychains4` via apt
-if missing, generates runtime configs, installs the systemd unit (root only),
-starts mihomo, runs a smoke test and the doctor.
+if missing, generates runtime configs, installs the **global commands**
+(`proxychains4`, `px`, `sx`, `proxbox`, …), installs the systemd unit (root
+only), starts mihomo, runs a smoke test and the doctor.
 
 **Optional flags:**
 
@@ -67,27 +73,69 @@ starts mihomo, runs a smoke test and the doctor.
 |---|---|
 | `--no-systemd` | skip the systemd unit (run manually with `./start.sh`) |
 | `--no-start` | install only; start later yourself |
+| `--no-autoupdate` | do not install the refresh/watchdog cron jobs |
+| `--no-global` | do not install global commands/symlinks |
+| `--shims-only` | only (re)install the global commands |
+| `--refresh` | rebuild the current checkout (no git pull) |
+| `--update` | self-update: `git pull` + refresh + restart |
+| `--offline` | no network: use `seeds/providers/` + the existing `./venv` |
+| `--check-update` | report whether a newer commit exists (exit 2 = yes) |
 | `--force-download` | re-download the mihomo binary |
 
 Run without sudo: systemd is skipped and you are told how to use `./start.sh`.
 Run with `sudo ./install.sh`: the service also auto-starts on boot.
 
-## 5) Quick start — first five commands
+**Offline install (no internet at all):**
 
 ```bash
-./proxbox-cli status        # service + port status
-./proxbox-cli list          # groups + currently selected node
-./proxbox-cli test          # exit IP per port vs. the server's real IP
+./install.sh --offline          # restores seeds/providers/*.yaml, reuses ./venv
+./proxbox-cli setup --offline   # rebuild every config from the local cache only
+./proxbox-cli update --offline  # reload the cache into mihomo, no download
+```
+
+The repository ships a seed cache (`seeds/providers/`). After a successful
+online run you can refresh it with `./proxbox-cli seed --export --limit 80`
+and commit/copy it; `seed --restore` copies it back into `runtime/providers/`.
+The bundled `bin/mihomo` binary and a prepared `./venv` are required offline.
+
+## 5) Quick start — the first commands
+
+```bash
+./proxbox-cli status        # ports + current node + latency (ms), fastest first
+./proxbox-cli configs       # every config file + node + latency (ms)
+./proxbox-cli protocols     # vless/reality/vmess/trojan/ss/... + fastest ms
+./proxbox-cli layers        # Tor/WARP/DNS tunnel/V2Ray status (optional)
+./proxbox-cli selftest      # one-shot test of sources/protocols/layers/configs
+./proxbox-cli list          # groups + selected node + latency (ms)
+./proxbox-cli test          # exit IP + round-trip time (ms) per port
 ./proxbox-cli doctor        # full health check
 proxychains4 -f runtime/proxychains/task1-eu.conf curl -s https://api.ipify.org
 ```
+
+**Global use — from any directory on the server (no `cd` needed):**
+
+```bash
+proxychains4 -f runtime/proxychains/task1-eu.conf curl -s https://api.ipify.org
+proxychains4 -f task1-eu.conf curl -s https://api.ipify.org
+proxychains4 --task task1-eu curl -s https://api.ipify.org
+~/proxybox/proxychains4 -f runtime/proxychains/task1-eu.conf curl -s ...
+proxychains4 --help-tasks          # task table
+px 1 curl -s https://api.ipify.org # global shortcuts too
+proxbox configs                    # management CLI, global
+```
+
+The wrapper finds the real `/usr/bin/proxychains4`, resolves the relative
+`-f runtime/proxychains/...` path against the project root, then `exec`s the
+real binary. `proxychains4 --task <name>` is a project-only convenience.
 
 ## 6) What every file does
 
 ```
 proxbox/
-├── install.sh                 ← full automatic installer (see section 4)
-├── uninstall.sh               ← complete removal: stops service, deletes the folder (--yes = no prompt)
+├── install.sh                 ← full automatic installer / refresher (see section 4)
+├── update.sh                  ← self-updater: git pull + install.sh --refresh
+├── uninstall.sh               ← complete removal incl. global shims (--yes = no prompt)
+├── proxychains4               ← global wrapper: project-relative -f paths, then real binary
 ├── proxbox-cli                ← bash wrapper that runs the management CLI inside the isolated venv
 ├── start.sh / stop.sh / status.sh ← thin aliases for the CLI (./start.sh == ./proxbox-cli start)
 ├── settings.yaml              ← ⭐ the ONLY file you normally edit (reference: section 8)
@@ -106,7 +154,9 @@ proxbox/
 │   ├── configgen.py           ← config engine: settings.yaml → runtime/config.yaml (mihomo) + proxychains files
 │   ├── fetcher.py             ← downloads the Shadowmere subscription (browser UA), decodes base64, parses ss:// URIs
 │   ├── controller.py          ← REST client for mihomo's external-controller (list/switch/update)
-│   ├── tester.py              ← exit-IP test through each SOCKS port + direct-IP check
+│   ├── views.py               ← shared config view: current node + latency (ms) for every task
+│   ├── updater.py             ← self-update engine used by ./update.sh and `proxbox-cli upgrade`
+│   ├── tester.py              ← exit-IP test through each SOCKS port + direct-IP check + ms
 │   └── cli.py                 ← CLI commands and start/stop logic + doctor
 ├── bin/
 │   ├── mihomo                 ← bundled mihomo v1.19.34 binary (amd64)
@@ -117,6 +167,8 @@ proxbox/
 ├── runtime/                   ← ⚙️ generated — do not edit by hand
 │   ├── config.yaml            ← final mihomo config (output of configgen)
 │   ├── proxychains/*.conf     ← one ready config per task
+│   ├── configs.tsv / .json    ← current node + latency (ms) per task (read by px -l/sx -l)
+│   ├── fastest.txt / .yaml    ← fastest servers, lowest ms first
 │   └── mihomo.pid / cache.db  ← mihomo runtime files
 └── logs/
     └── mihomo.log             ← mihomo log (path shown by ./proxbox-cli status)
@@ -127,21 +179,37 @@ proxbox/
 | Command | What it does |
 |---|---|
 | `./proxbox-cli setup` | regenerate all runtime files from settings.yaml (run after every settings change) |
+| `./proxbox-cli setup --offline` | same, but only from cached/seed providers (no network) |
 | `./proxbox-cli start` | start mihomo (uses the systemd unit when installed, otherwise a background process) |
 | `./proxbox-cli stop` | stop |
 | `./proxbox-cli restart` | restart |
-| `./proxbox-cli status` | service/port status + log path |
-| `./proxbox-cli list` | groups + currently selected node |
-| `./proxbox-cli list -v` | list every node name per group |
+| `./proxbox-cli status` | service/ports + current node + latency (ms), sorted by ms |
+| `./proxbox-cli configs` | **all config files + current node + latency (ms)**, sorted fastest first; id = mixed port; writes `runtime/configs.tsv/.json` |
+| `./proxbox-cli configs --refresh --json` | re-test now / machine-readable snapshot |
+| `./proxbox-cli list` | groups + currently selected node + latency (ms) |
+| `./proxbox-cli list -v` | list every node name per group (current node shows ms) |
 | `./proxbox-cli switch task3-manual "NODE-NAME"` | manually pick a node in a select group |
 | `./proxbox-cli fastest` | **rank servers by latency (lowest ms first)** and interactively pin one to a task |
 | `./proxbox-cli fastest --pick task2-fastest --index 1` | non-interactive: pin the fastest server to a task |
 | `./proxbox-cli fastest --best-all` | pin every select group to its own fastest alive server |
 | `./proxbox-cli maintain` | apply the fastest policy now: replace dead/slow servers |
 | `./proxbox-cli update` | force-download the subscription now + re-pick fastest nodes |
+| `./proxbox-cli update --offline` | reload cached/seed providers without downloading |
+| `./proxbox-cli protocols` | per-protocol node counts + fastest measured latency (ms) |
+| `./proxbox-cli protocols --test` | re-run health checks, then show the fastest per protocol |
+| `./proxbox-cli layers` | Tor / WARP / DNS tunnel / V2Ray: endpoint, open port, ms |
+| `./proxbox-cli layers --start tor` | run `layers.tor.start_command` (or warp-plus for WARP) |
+| `./proxbox-cli warp --setup` | register a free Cloudflare WARP account (wgcf profile) |
+| `./proxbox-cli selftest` | sources + protocols + layers + exit IP/ms of every config |
+| `./proxbox-cli seed --export --limit 80` | copy the current provider cache into `seeds/providers/` |
+| `./proxbox-cli seed --restore` | copy `seeds/providers/` back into `runtime/providers/` |
+| `./proxbox-cli upgrade` | **update ProxBox itself** (git pull + reinstall), settings preserved |
+| `./proxbox-cli upgrade --check` | report only; exit 2 = update available |
+| `./proxbox-cli shims` | (re)install global commands; `--remove` to undo |
 | `./proxbox-cli autoupdate --install` | install both cron jobs: source refresh (30 min) + fastest watchdog (2 min) |
 | `./proxbox-cli autoupdate` | show automatic refresh/watchdog status |
-| `./proxbox-cli test` | exit IP per port vs. direct IP |
+| `./proxbox-cli test` | exit IP + round-trip time (ms) per port vs. direct IP |
+| `./proxbox-cli sources` | sources + fastest node of each source + ms |
 | `./proxbox-cli run task1-eu -- curl https://...` | run any command through that task's proxychains config |
 | `./proxbox-cli list-sources` | preview subscription contents (node count by country) |
 | `./proxbox-cli doctor` | full health check (python, binary, ports, API, subscription, proxychains, proxy path) |
@@ -157,6 +225,50 @@ proxbox/
 | `user_agent` | ⚠️ critical: Shadowmere sits behind Cloudflare — a browser-like UA is required or you get 403 |
 | `interval_seconds` | how often the subscription is refreshed (default 1800 = every 30 min) |
 | `exclude_filter` | regex of node names to drop (default drops Iran nodes; set to "" to keep all) |
+| `protocols` | link types to keep from this source (default: all of ss/vmess/vless/trojan/hysteria2/tuic/anytls) |
+| `max_nodes` | cap after balancing across protocols (0 = unlimited; default 200) |
+
+### `subscriptions` — several free sources at once
+Each entry becomes its own mihomo file-provider **and** feeds the per-protocol
+providers. The default `settings.yaml` ships nine free sources.
+
+| Field | Meaning |
+|---|---|
+| `name` | provider/file name (`runtime/providers/<name>.yaml`); must be unique |
+| `url` / `mirror_url` | main URL + jsDelivr fallback (usually reachable when raw GitHub is blocked) |
+| `interval_seconds` | refresh period for this source |
+| `exclude_filter` | per-source regex of node names to drop |
+| `protocols` | per-source link-type filter, e.g. `[vless, trojan]` |
+| `max_nodes` | per-source node cap (keeps health checks practical) |
+| `enabled` | set `false` to temporarily skip a source |
+
+When `subscriptions:` is non-empty it replaces the single `subscription:` block.
+
+### `protocols` — free protocol providers + standalone configs
+| Field | Meaning |
+|---|---|
+| `enabled` | protocols to aggregate into `proto-<name>.yaml` (ss, vmess, vless, trojan, hysteria2, tuic, anytls) |
+| `max_per_provider` | node cap for each `proto-*.yaml` (default 400) |
+| `standalone` | list of `{name, protocol, port, socks_port, strategy}` — one local port per protocol |
+
+`reality` is generated automatically as the subset of VLESS nodes carrying
+XTLS-Reality parameters (`proto-reality`). The default standalone ports are
+1101-1108 (mixed) and 2101-2108 (SOCKS5).
+
+### `layers` and `chain_layers` — optional external transports
+| Field | Meaning |
+|---|---|
+| `layers.<name>.enabled` | `true`, `false`, or `auto` (auto = enable when its local port is open) |
+| `layers.<name>.kind` | `socks5`, `wireguard`, `auto`, or `protocol` |
+| `layers.<name>.server` / `port` | local SOCKS endpoint (Tor 9050, WARP 40000, DNS 7300, V2Ray 10808 by default) |
+| `layers.<name>.listen_port` / `socks_port` | standalone mixed/SOCKS ports for that layer (1151-1154 / 2151-2154) |
+| `layers.<name>.port_offset` | combined configs use `task.port + port_offset` (100/200/300/400) |
+| `layers.<name>.start_command` | optional command run by `layers --start <name>` |
+| `chain_layers` | e.g. `[tor]` = every task also gets a `-via-tor` config on its own port |
+
+Combine a layer with a single task instead via `chain: [tor]` on that task.
+Layers are free but need their local service (Tor package, warp-plus or a
+wgcf WireGuard profile, dnstt-client, or a local xray/v2ray SOCKS inbound).
 
 ### `general`
 | Field | Meaning |
@@ -246,11 +358,56 @@ sha256sum bin/mihomo | awk '{print $1}' > bin/mihomo.sha256
 The bundled binary is amd64-only; install.sh automatically downloads the
 `mihomo-linux-arm64` build during installation.
 
+### 9-8) Use `proxychains4` from any directory (global commands)
+`install.sh` links a small wrapper and the shortcuts into `/usr/local/bin`
+(sudo) or `~/.local/bin`. The wrapper resolves project-relative `-f` paths
+before calling the real binary, so no `cd` is needed:
+
+```bash
+proxychains4 -f runtime/proxychains/task1-eu.conf curl -s https://api.ipify.org
+proxychains4 -f task1-eu.conf curl -s https://api.ipify.org
+proxychains4 --task task1-eu curl -s https://api.ipify.org
+~/proxybox/proxychains4 -f runtime/proxychains/task1-eu.conf curl -s ...
+px 1 curl -s https://api.ipify.org
+proxbox configs
+```
+
+`--no-global` skips the links; `./proxbox-cli shims` recreates them;
+`./uninstall.sh --shims-only` removes them.
+
+### 9-9) Update ProxBox itself (settings preserved)
+```bash
+./update.sh                 # git pull + reinstall + restart
+./update.sh --check         # report only (exit 2 = update available)
+./update.sh --stash         # stash local changes, update, restore
+./install.sh --update       # same updater from the installer
+./install.sh --refresh      # rebuild current checkout, no git pull
+./proxbox-cli upgrade --check
+```
+
+The updater only fast-forwards. It refuses to touch a dirty working tree
+unless `--stash` is given, and `settings.yaml` + `runtime/providers/` are
+always preserved. The installer rebuilds venv deps, runtime configs, cron
+jobs, systemd unit and global commands.
+
+### 9-10) See the latency (ms) of every config
+```bash
+./proxbox-cli configs          # id (mixed port), socks, strategy, node, ms — fastest first
+./proxbox-cli configs --refresh
+./proxbox-cli status           # ports + node + ms (fastest first)
+./proxbox-cli sources          # source + fastest node + ms
+./proxbox-cli test             # exit IP + round-trip ms
+px -l | sx -l                  # config snapshot with ms (sorted, with task id)
+```
+
 ## 10) Using proxychains4 — real examples
 
 ```bash
-# exit IP
+# exit IP — works from ANY directory after install.sh
 proxychains4 -f runtime/proxychains/task1-eu.conf curl -s https://api.ipify.org
+proxychains4 -f task1-eu.conf curl -s https://api.ipify.org
+proxychains4 --task task1-eu curl -s https://api.ipify.org
+~/proxybox/proxychains4 -f runtime/proxychains/task1-eu.conf curl -s ...
 
 # git clone
 proxychains4 -f runtime/proxychains/task2-fastest.conf git clone https://github.com/org/repo.git
@@ -381,6 +538,10 @@ Windows' built-in proxy only supports HTTP/HTTPS (no SOCKS):
 | install.sh fails at venv | `sudo apt install python3-venv`, then rerun |
 | systemd service won't start | `journalctl -u proxbox -e` — maybe you moved the project folder; rerun `sudo ./install.sh` |
 | after moving the project folder | `sudo ./uninstall.sh --yes && sudo ./install.sh` (the unit stores absolute paths) |
+| `proxychains4` reports "config not found" from another directory | run `./proxbox-cli shims` (or `./install.sh --shims-only`); `--no-global` intentionally skips global links |
+| `proxychains4` is still the apt binary | `hash -r` or open a new shell; `command -v proxychains4` must point to `/usr/local/bin` or `~/.local/bin` |
+| `upgrade` refuses to pull | commit local changes, or run `./update.sh --stash` |
+| `configs` shows `ms n/a` | mihomo is stopped or the node has no health history yet; `./proxbox-cli start` then `./proxbox-cli configs --refresh` |
 
 ## 13) Security notes
 
@@ -394,9 +555,12 @@ Windows' built-in proxy only supports HTTP/HTTPS (no SOCKS):
 ## 14) Uninstall
 
 ```bash
-./uninstall.sh          # asks for confirmation
-./uninstall.sh --yes    # no prompt
+./uninstall.sh                # asks for confirmation
+./uninstall.sh --yes          # no prompt
+./uninstall.sh --shims-only   # only remove the global commands/symlinks
 ```
+The uninstaller also removes `/usr/local/bin` or `~/.local/bin` shims,
+`~/proxbox` + `~/proxybox` symlinks, and the marked PATH block it added.
 The system apt package `proxychains4` is intentionally kept (harmless);
 remove it with `sudo apt purge proxychains4`.
 
@@ -407,9 +571,86 @@ remove it with `sudo apt purge proxychains4`.
 "auto-updating subscription without editing JSON" goal of this project.
 sing-box would need an external converter script for that.
 
-**Can I have several subscriptions?** Yes — add more entries under
-`proxy-providers` in `proxbox/configgen.py` (about ten lines of code) and run
-`setup` again.
+**Can I have several subscriptions?** Yes — list them under `subscriptions:`
+in `settings.yaml` (each becomes its own provider and also feeds the
+per-protocol files). The shipped file already uses nine free sources; add or
+remove entries and run `./proxbox-cli setup`. No code changes are needed.
 
-**Resource usage?** Roughly 30–80 MB RAM for mihomo with a few hundred nodes
-plus health checks; fine on any small VPS.
+**Resource usage?** Roughly 30–120 MB RAM for mihomo with a few hundred nodes
+plus health checks; fine on any small VPS. Per-protocol caps
+(`protocols.max_per_provider`, `subscriptions[].max_nodes`) keep it bounded.
+
+## 16) Free protocols, layers, and fully offline operation
+
+This release adds four optional transport layers and eight protocol providers.
+Everything is free; no account or paid server is required.
+
+**Protocol providers and standalone configs**
+
+Every source is parsed into `ss`, `vmess`, `vless`, `trojan`, `hysteria2`,
+`tuic` and `anytls`, then aggregated into `runtime/providers/proto-<name>.yaml`.
+VLESS nodes carrying XTLS-Reality parameters are also copied into
+`proto-reality.yaml` — a DPI-resistant protocol that works well on many
+networks. Each protocol has a standalone config with its own port:
+
+| Config | Mixed | SOCKS5 | Protocol |
+|---|---|---|---|
+| `proto-reality` | 1101 | 2101 | VLESS + XTLS-Reality (DPI-resistant) |
+| `proto-vless` | 1102 | 2102 | VLESS |
+| `proto-hysteria2` | 1103 | 2103 | Hysteria2 (QUIC/UDP) |
+| `proto-vmess` | 1104 | 2104 | VMess |
+| `proto-trojan` | 1105 | 2105 | Trojan |
+| `proto-ss` | 1106 | 2106 | Shadowsocks |
+| `proto-anytls` | 1107 | 2107 | AnyTLS |
+| `proto-tuic` | 1108 | 2108 | TUIC |
+
+```bash
+./proxbox-cli protocols          # node count + fastest measured node (ms)
+./proxbox-cli protocols --test   # refresh health history, then rank
+./proxbox-cli configs            # every config incl. proto-* + node + ms
+```
+
+**External transport layers**
+
+| Layer | Default endpoint | Free requirement |
+|---|---|---|
+| `tor` | `127.0.0.1:9050` | `sudo apt install tor` |
+| `warp` | `127.0.0.1:40000` | `./proxbox-cli warp --setup` (wgcf WireGuard) or `bin/warp-plus` |
+| `dnstunnel` | `127.0.0.1:7300` | `dnstt-client` / `slipstream` SOCKS bridge |
+| `v2ray` | `127.0.0.1:10808` | local `xray`/`v2ray` SOCKS inbound |
+
+Each layer can be used **standalone** (`layer-tor` on port 1151/2151, etc.)
+and **combined with every config**: with the default
+`chain_layers: [tor, warp, dnstunnel, v2ray]`, a layer is attached to all
+tasks as soon as its local service is up, producing configs such as
+`task1-eu-via-tor`, `proto-reality-via-warp`, each with its own mixed/SOCKS
+ports and its own latency in `configs`.
+
+```bash
+./proxbox-cli layers                 # endpoint, open/closed, ms, chained count
+./proxbox-cli layers --start tor     # run layers.tor.start_command
+./proxbox-cli warp --setup           # free WARP account + WireGuard profile
+./proxbox-cli warp --test            # measure the WARP layer
+./proxbox-cli selftest               # sources + protocols + layers + exit IPs
+```
+
+How chaining works: mihomo cannot put `dialer-proxy` on a proxy **group**, so
+ProxBox writes a companion provider (`<provider>__<layer>`) that points at the
+same node file with `dialer-proxy: layer-<name>`. The `<task>-via-<layer>`
+group uses only those companion providers. This is validated by
+`mihomo -t` and by real exit-IP tests.
+
+**Offline install / operation**
+
+```bash
+./install.sh --offline                 # seeds/providers + existing ./venv
+./proxbox-cli setup --offline          # rebuild configs from local cache only
+./proxbox-cli update --offline         # reload cache into mihomo
+./proxbox-cli seed --export --limit 80 # save current cache into seeds/
+./proxbox-cli seed --restore           # restore seeds into runtime/providers/
+```
+
+An offline machine needs three things from the project bundle: `bin/mihomo`,
+`./venv` (python + PyYAML), and `seeds/providers/*.yaml`. Everything else is
+generated locally by `setup --offline`. Free nodes expire, so treat seeds as a
+starting cache and refresh them whenever the machine is online.

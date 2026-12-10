@@ -6,6 +6,6 @@ is written outside it except an optional systemd unit installed by
 install.sh.
 """
 
-__version__ = "1.0.2"
+__version__ = "1.1.0"
 PROVIDER_NAME = "shadowmere"  # mihomo proxy-provider id, referenced by CLI
 SERVICE_NAME = "proxbox"

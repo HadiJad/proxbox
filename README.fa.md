@@ -4,7 +4,11 @@
 **اشتراک سایتمر** که هر ساعت خودکار به‌روزرسانی می‌شود، به‌همراه کانفیگ‌های آماده‌ی
 **proxychains4** برای هر وظیفه (task).
 
-> نسخه: 1.0.0 — باینری همراه: mihomo v1.19.34 (linux amd64؛ برای arm64 در زمان نصب دانلود می‌شود)
+> نسخه: 1.1.0 — باینری همراه: mihomo v1.19.34 (linux amd64؛ برای arm64 در زمان نصب دانلود می‌شود)
+>
+> **جدید در 1.1:** دستورهای جهانی `proxychains4` / `px` / `sx` / `proxbox`
+> (اجرا از هر پوشه‌ای، از جمله `~/proxybox/proxychains4`)، نمایش سرعت به
+> **ms** در همه‌ی نماهای کانفیگ، و بروزرسان خودکار (`./update.sh`).
 
 ---
 
@@ -32,7 +36,8 @@
 |---|---|
 | محیط پایتون | همه‌ی ابزارهای پایتون فقط داخل `venv/` خود پروژه اجرا می‌شوند؛ هیچ پکیجی به پایتون سیستم اضافه نمی‌شود (بدون `pip install` سراسری و بدون `--break-system-packages`) |
 | باینری mihomo | داخل `bin/` خود پروژه است؛ چیزی در `/usr/bin` یا `/usr/local/bin` کپی نمی‌شود |
-| کانفیگ‌های proxychains4 | داخل `runtime/proxychains/` با فلگ `-f` استفاده می‌شوند؛ فایل `/etc/proxychains4.conf` سیستم **دست نمی‌خورد** |
+| کانفیگ‌های proxychains4 | داخل `runtime/proxychains/` با فلگ `-f` استفاده می‌شوند؛ فایل `/etc/proxychains4.conf` سیستم **دست نمی‌خورد**. رَپِر پروژه فقط مسیر نسبی `-f` را حل می‌کند و بعد باینری واقعی `/usr/bin/proxychains4` را `exec` می‌کند |
+| دستورهای جهانی (به‌درخواست شما) | `install.sh` دستورهای `proxychains4`، `px`، `sx`، `proxbox`، `proxbox-update` و `opx` را در `/usr/local/bin` (با sudo) یا `~/.local/bin` لینک می‌کند و سیم‌لینک‌های سازگاری `~/proxbox` و `~/proxybox` را می‌سازد. `--no-global` این کار را رد می‌کند و `./uninstall.sh` حذفش می‌کند |
 | تغییرات سیستم‌سطح (فقط این‌ها) | ۱) پکیج apt سیستمی `proxychains4` اگر نبود نصب می‌شود ۲) اگر `install.sh` را با root/sudo اجرا کنید، فایل واحد `/etc/systemd/system/proxbox.service` ساخته می‌شود (با `uninstall.sh` حذف می‌شود) |
 | فایروال | نیازی به باز کردن هیچ پورتی نیست؛ همه‌چیز روی loopback است |
 
@@ -45,12 +50,12 @@
 ## ۴) نصب صفر تا صد
 
 ```bash
-tar xzf proxbox-1.0.0.tar.gz
+tar xzf proxbox-1.1.0.tar.gz
 cd proxbox
 ./install.sh
 ```
 
-تمام! `install.sh` به‌ترتیب این کارها را انجام می‌دهد: اعتبارسنجی sha256 باینری همراه → ساخت venv ایزوله → نصب دپندنس‌ها → نصب `proxychains4` در صورت نبود → تولید کانفیگ‌ها → نصب سرویس systemd (فقط اگر root باشید) → اجرا → تست خروجی → doctor.
+تمام! `install.sh` به‌ترتیب این کارها را انجام می‌دهد: اعتبارسنجی sha256 باینری همراه → ساخت venv ایزوله → نصب دپندنس‌ها → نصب `proxychains4` در صورت نبود → تولید کانفیگ‌ها → نصب **دستورهای جهانی** (`proxychains4`، `px`، `sx`، `proxbox` و ...) → نصب سرویس systemd (فقط اگر root باشید) → اجرا → تست خروجی → doctor.
 
 **فلگ‌های اختیاری:**
 
@@ -59,27 +64,66 @@ cd proxbox
 | `--no-systemd` | سرویس systemd نصب نشود (اجرای دستی با `./start.sh`) |
 | `--no-start` | فقط نصب؛ سرویس را خودت بعداً استارت کن |
 | `--no-autoupdate` | کران‌جاب آپدیت خودکار منابع نصب نشود |
+| `--no-global` | دستورهای جهانی/سیم‌لینک‌ها نصب نشوند |
+| `--shims-only` | فقط دستورهای جهانی را (دوباره) نصب کن |
+| `--refresh` | همین نسخه را بازسازی کن (بدون git pull) |
+| `--update` | بروزرسانی: `git pull` + بازسازی + ری‌استارت |
+| `--offline` | بدون اینترنت: `seeds/providers/` و venv موجود استفاده می‌شود |
+| `--check-update` | فقط بررسی کن آیا کامیت جدیدی هست (exit 2 = بله) |
 | `--force-download` | باینری mihomo را دوباره دانلود کن |
 
 اگر بدون sudo اجرا کنید: systemd نصب نمی‌شود و `install.sh` فقط می‌گوید چطور با `./start.sh` اجرا کنید. اگر با `sudo ./install.sh` اجرا کنید، سرویس با ریبوت هم خودکار بالا می‌آید.
 
-## ۵) شروع سریع — ۵ فرمان اول
+**نصب آفلاین (بدون هیچ اینترنتی):**
 
 ```bash
-./proxbox-cli status        # وضعیت سرویس و پورت‌ها
-./proxbox-cli list          # گروه‌ها + نود فعلی هر گروه
-./proxbox-cli test          # IP خروجی هر پورت در برابر IP واقعی سرور
+./install.sh --offline          # seeds/providers/*.yaml را برمی‌گرداند و از ./venv استفاده می‌کند
+./proxbox-cli setup --offline   # همه‌ی کانفیگ‌ها فقط از کش محلی ساخته می‌شوند
+./proxbox-cli update --offline  # کش را دوباره به mihomo می‌دهد، بدون دانلود
+```
+
+پروژه یک کش seed در `seeds/providers/` همراه دارد. بعد از هر اجرای آنلاین
+می‌توانید با `./proxbox-cli seed --export --limit 80` آن را تازه کنید و
+`seed --restore` دوباره به `runtime/providers/` برمی‌گرداند. برای نصب آفلاین،
+باینری `bin/mihomo` و `./venv` آماده هم لازم است.
+
+## ۵) شروع سریع — فرمان‌های اول
+
+```bash
+./proxbox-cli status        # پورت‌ها + نود فعلی + سرعت (ms)، سریع‌ترین اول
+./proxbox-cli configs       # همه‌ی فایل‌های کانفیگ + نود + سرعت (ms)
+./proxbox-cli protocols     # vless/reality/vmess/trojan/ss/... + سریع‌ترین ms
+./proxbox-cli layers        # وضعیت Tor/WARP/DNS tunnel/V2Ray (اختیاری)
+./proxbox-cli selftest      # تست یک‌باره‌ی منابع/پروتکل‌ها/لایه‌ها/کانفیگ‌ها
+./proxbox-cli list          # گروه‌ها + نود فعلی + سرعت (ms)
+./proxbox-cli test          # IP خروجی + زمان رفت‌وبرگشت (ms) هر پورت
 ./proxbox-cli doctor        # چک کامل سلامت محیط و زنجیره
 proxychains4 -f runtime/proxychains/task1-eu.conf curl -s https://api.ipify.org
 ```
 
+**استفاده از هر جای سرور (بدون `cd`):**
+
+```bash
+proxychains4 -f runtime/proxychains/task1-eu.conf curl -s https://api.ipify.org
+proxychains4 -f task1-eu.conf curl -s https://api.ipify.org
+proxychains4 --task task1-eu curl -s https://api.ipify.org
+~/proxybox/proxychains4 -f runtime/proxychains/task1-eu.conf curl -s ...
+proxychains4 --help-tasks          # جدول taskها
+px 1 curl -s https://api.ipify.org # میان‌برهای جهانی هم نصب می‌شوند
+proxbox configs                    # CLI مدیریت، جهانی
+```
+
+رَپِر ابتدا باینری واقعی `/usr/bin/proxychains4` را پیدا می‌کند، مسیر نسبی
+`runtime/proxychains/...` را نسبت به ریشه‌ی پروژه حل می‌کند، سپس باینری واقعی
+را `exec` می‌کند. `proxychains4 --task <name>` فقط یک راحتی پروژه‌ای است.
+
 **میان‌برهای آماده (بدون حفظ‌کردن مسیر):**
 
 ```bash
-./px -l                     # لیست ۱۵ task و پورت‌ها
-./px 1 curl -s https://api.ipify.org     # proxychains4 روی task اول
-./sx 2 curl -s https://api.ipify.org     # مسیر SOCKS5 روی task دوم
-source ./aliases.sh         # بارگذاری px1..px15 / sx1..sx15 در همین شل
+px -l                       # لیست همه کانفیگ‌ها (taskها + پروتکل‌ها) + نود فعلی + ms
+px 1 curl -s https://api.ipify.org     # proxychains4 روی task اول
+sx 2 curl -s https://api.ipify.org     # مسیر SOCKS5 روی task دوم
+source ./aliases.sh         # بارگذاری px1..pxN / sx1..sxN در همین شل
 px5 curl -s https://api.ipify.org
 ```
 
@@ -87,11 +131,13 @@ px5 curl -s https://api.ipify.org
 
 ```
 proxbox/
-├── install.sh                 ← نصب کامل خودکار (بخش ۴ را ببینید)
-├── uninstall.sh               ← حذف کامل: توقف سرویس + پاک‌سازی کل پوشه (فلگ --yes برای بدون سوال)
+├── install.sh                 ← نصب/بازسازی کامل خودکار (بخش ۴ را ببینید)
+├── update.sh                  ← بروزرسان خودکار: git pull + install.sh --refresh
+├── uninstall.sh               ← حذف کامل شامل دستورهای جهانی (فلگ --yes برای بدون سوال)
+├── proxychains4               ← رَپِر جهانی: مسیر نسبی -f را حل می‌کند، بعد باینری واقعی
 ├── proxbox-cli                ← ورپر bash؛ CLI مدیریت را داخل venv ایزوله اجرا می‌کند
 ├── px / sx                    ← اجرای هر فرمان از مسیر proxychains4 / SOCKS5
-├── aliases.sh                 ← source کن تا px1..px15 و sx1..sx15 داشته باشی
+├── aliases.sh                 ← source کن تا px1..pxN و sx1..sxN داشته باشی
 ├── start.sh / stop.sh / status.sh ← میان‌برهای همان CLI (./start.sh == ./proxbox-cli start)
 ├── settings.yaml              ← ⭐ تنها فایلی که معمولاً ویرایش می‌کنید (مرجع کامل: بخش ۸)
 ├── requirements.txt           ← دپندنس‌های پایتون که فقط در venv نصب می‌شوند
@@ -109,12 +155,14 @@ proxbox/
 │   ├── configgen.py           ← قلب تولید کانفیگ: settings.yaml را به runtime/config.yaml (قالب mihomo) و کانفیگ‌های proxychains تبدیل می‌کند
 │   ├── fetcher.py             ← دانلود subscription سایتمر (با UA مرورگر)، decode base64 و پارس ss:// ها
 │   ├── controller.py          ← کلاینت REST برای external-controller mihomo (list/switch/update)
-│   ├── tester.py              ← تست IP خروجی از مسیر SOCKS هر پورت + IP مستقیم سرور
+│   ├── views.py               ← نمای مشترک کانفیگ‌ها: نود فعلی + سرعت (ms) برای هر task
+│   ├── updater.py             ← موتور بروزرسانی خودکار برای ./update.sh و `proxbox-cli upgrade`
+│   ├── tester.py              ← تست IP خروجی از مسیر SOCKS هر پورت + IP مستقیم + ms
 │   └── cli.py                 ← تعریف فرمان‌های CLI و منطق start/stop و doctor
 ├── bin/
 │   ├── mihomo                 ← باینری mihomo v1.19.34 (amd64، همراه بسته)
 │   ├── mihomo.sha256          ← هش باینری برای اعتبارسنجی در install.sh
-│   └── aliases/               ← اجرایی‌های تولیدشده px1..px15 و sx1..sx15
+│   └── aliases/               ← اجرایی‌های تولیدشده px1..pxN و sx1..sxN
 ├── templates/
 │   ├── proxychains.conf.tmpl  ← قالب کانفیگ proxychains (متغیرهای ${LISTEN} و ${PORT})
 │   └── proxbox.service.tmpl   ← قالب unit سیستم‌دی (${SERVICE_USER}، ${PROJECT_DIR}، ...)
@@ -122,6 +170,8 @@ proxbox/
 │   ├── config.yaml            ← کانفیگ نهایی mihomo (خروجی configgen)
 │   ├── providers/*.yaml       ← کش محلی هر منبع اشتراک (ss:// → proxies)
 │   ├── proxychains/*.conf     ← یک کانفیگ آماده برای هر task
+│   ├── configs.tsv / .json    ← نود فعلی + سرعت (ms) هر task (ورودی px -l و sx -l)
+│   ├── fastest.txt / .yaml    ← سریع‌ترین سرورها، کمترین ms اول
 │   ├── tasks.tsv / aliases.sh ← جدول پورت‌ها و توابع شل
 │   └── mihomo.pid / cache.db  ← فایل‌های اجرایی mihomo
 └── logs/
@@ -134,18 +184,34 @@ proxbox/
 | فرمان | کار |
 |---|---|
 | `./proxbox-cli setup` | بازتولید همه‌ی فایل‌های runtime از settings.yaml (بعد از هر تغییر settings اجرا کنید) |
+| `./proxbox-cli setup --offline` | همان، ولی فقط از کش/seed محلی و بدون اینترنت |
 | `./proxbox-cli start` | اجرای mihomo (اگر unit systemd نصب باشد از آن استفاده می‌کند، وگرنه background + pid) |
 | `./proxbox-cli stop` | توقف |
 | `./proxbox-cli restart` | ری‌استارت |
-| `./proxbox-cli status` | وضعیت سرویس/پورت‌ها/مسیر لاگ |
-| `./proxbox-cli list` | گروه‌ها + نود فعلی هر گروه |
-| `./proxbox-cli list -v` | نام تک‌تک نودهای هر گروه |
+| `./proxbox-cli status` | وضعیت سرویس/پورت‌ها + نود فعلی + سرعت (ms) — مرتب‌شده بر اساس ms |
+| `./proxbox-cli configs` | **همه‌ی فایل‌های کانفیگ + نود فعلی + سرعت (ms)** — مرتب‌شده بر اساس ms، شناسه = پورت mixed؛ خروجی `runtime/configs.tsv/.json` |
+| `./proxbox-cli configs --refresh --json` | تست مجدد ms / خروجی ماشین‌خوان |
+| `./proxbox-cli list` | گروه‌ها + نود فعلی + سرعت (ms) |
+| `./proxbox-cli list -v` | نام تک‌تک نودهای هر گروه (نود فعلی با ms) |
 | `./proxbox-cli switch task3-manual "NODE-NAME"` | انتخاب دستی نود در گروه select |
 | `./proxbox-cli update` | دانلود فوری همه‌ی منابع + رفرش پروکسی‌های mihomo |
+| `./proxbox-cli update --offline` | فقط کش/seed را دوباره بارگذاری کن (بدون دانلود) |
+| `./proxbox-cli protocols` | تعداد نود هر پروتکل + سریع‌ترین ms اندازه‌گیری‌شده |
+| `./proxbox-cli protocols --test` | تست مجدد سلامت، سپس رتبه‌بندی هر پروتکل |
+| `./proxbox-cli layers` | Tor / WARP / DNS tunnel / V2Ray: پورت، باز/بسته، ms |
+| `./proxbox-cli layers --start tor` | اجرای `layers.tor.start_command` (یا warp-plus برای WARP) |
+| `./proxbox-cli warp --setup` | ثبت رایگان حساب Cloudflare WARP (پروفایل wgcf) |
+| `./proxbox-cli selftest` | منابع + پروتکل‌ها + لایه‌ها + IP خروجی/ms همه‌ی کانفیگ‌ها |
+| `./proxbox-cli seed --export --limit 80` | کپی کش فعلی در `seeds/providers/` |
+| `./proxbox-cli seed --restore` | برگرداندن `seeds/providers/` به `runtime/providers/` |
+| `./proxbox-cli upgrade` | **بروزرسانی خود ProxBox** (git pull + نصب مجدد) با حفظ settings |
+| `./proxbox-cli upgrade --check` | فقط بررسی؛ exit 2 = بروزرسانی موجود است |
+| `./proxbox-cli shims` | نصب مجدد دستورهای جهانی؛ `--remove` برای حذف |
 | `./proxbox-cli autoupdate --install` | نصب هر دو کران‌جاب: رفرش منابع (هر ۳۰ دقیقه) + watchdog سریع‌ترین (هر ۲ دقیقه) |
 | `./proxbox-cli autoupdate --remove` | حذف هر دو کران‌جاب خودکار |
 | `./proxbox-cli sources` | لیست منابع + بازه‌ی آپدیت + تعداد نود کش‌شده |
-| `./proxbox-cli test` | IP خروجی هر پورت در برابر IP مستقیم |
+| `./proxbox-cli test` | IP خروجی + زمان رفت‌وبرگشت (ms) هر پورت در برابر IP مستقیم |
+| `./proxbox-cli sources` | منابع + سریع‌ترین نود هر منبع + ms |
 | `./proxbox-cli run task1-eu -- curl https://...` | اجرای هر فرمان از مسیر proxychains4 همان task |
 | `./proxbox-cli pick [task]` | انتخاب خودکار سریع‌ترین نود **زنده** برای گروه‌های select |
 | `./proxbox-cli fastest` | **رتبه‌بندی سرورها بر اساس ms (کمترین اول)** + انتخاب تعاملی و اتصال به یک کانفیگ |
@@ -166,6 +232,49 @@ proxbox/
 | `user_agent` | ⚠️ حیاتی: سایتمر پشت Cloudflare است؛ باید UA شبیه مرورگر باشد وگرنه 403 می‌گیرید |
 | `interval_seconds` | فاصله‌ی رفرش خودکار اشتراک (پیش‌فرض 1800 = هر ۳۰ دقیقه) |
 | `exclude_filter` | regex اسم نودهایی که حذف شوند؛ پیش‌فرض نودهای ایران. خالی بگذارید تا همه بمانند |
+| `protocols` | نوع لینک‌هایی که از این منبع نگه داشته شود (پیش‌فرض همه: ss/vmess/vless/trojan/hysteria2/tuic/anytls) |
+| `max_nodes` | سقف تعداد نود بعد از توزیع بین پروتکل‌ها (۰ = بی‌نهایت؛ پیش‌فرض ۲۰۰) |
+
+### بخش `subscriptions` — چند منبع رایگان هم‌زمان
+هر آیتم یک provider مستقل در `runtime/providers/<name>.yaml` می‌سازد و در
+پروتکل‌های تجمیعی هم شرکت می‌کند. فایل پیش‌فرض settings.yaml ۹ منبع رایگان دارد.
+
+| فیلد | معنی |
+|---|---|
+| `name` | نام provider/فایل؛ باید یکتا باشد |
+| `url` / `mirror_url` | آدرس اصلی + آینه jsDelivr (وقتی raw GitHub مسدود است) |
+| `interval_seconds` | بازه‌ی رفرش همین منبع |
+| `exclude_filter` | regex حذف نود برای همین منبع |
+| `protocols` | فیلتر نوع لینک همین منبع، مثلاً `[vless, trojan]` |
+| `max_nodes` | سقف نود همین منبع (برای سبک‌ماندن health-check) |
+| `enabled` | `false` = موقتاً این منبع را رد کن |
+
+اگر `subscriptions:` خالی نباشد، جای `subscription:` تکی را می‌گیرد.
+
+### بخش `protocols` — providerهای رایگان هر پروتکل + کانفیگ مستقل
+| فیلد | معنی |
+|---|---|
+| `enabled` | پروتکل‌هایی که در `proto-<name>.yaml` جمع شوند (ss، vmess، vless، trojan، hysteria2، tuic، anytls) |
+| `max_per_provider` | سقف نود هر `proto-*.yaml` (پیش‌فرض ۴۰۰) |
+| `standalone` | لیست `{name, protocol, port, socks_port, strategy}` — یک پورت محلی برای هر پروتکل |
+
+`reality` خودکار از زیرمجموعه‌ی نودهای VLESS دارای XTLS-Reality ساخته می‌شود
+(`proto-reality`). پورت‌های پیش‌فرض مستقل 1101-1108 (mixed) و 2101-2108 (SOCKS5) هستند.
+
+### بخش `layers` و `chain_layers` — لایه‌های انتقال خارجی (اختیاری)
+| فیلد | معنی |
+|---|---|
+| `layers.<name>.enabled` | `true` / `false` / `auto` (auto = اگر پورت محلی‌اش باز باشد فعال) |
+| `layers.<name>.kind` | `socks5` / `wireguard` / `auto` / `protocol` |
+| `layers.<name>.server` / `port` | نقطه‌ی SOCKS محلی (Tor 9050، WARP 40000، DNS 7300، V2Ray 10808) |
+| `layers.<name>.listen_port` / `socks_port` | پورت‌های مستقل همان لایه (1151-1154 / 2151-2154) |
+| `layers.<name>.port_offset` | کانفیگ ترکیبی از `task.port + port_offset` استفاده می‌کند (100/200/300/400) |
+| `layers.<name>.start_command` | فرمان اختیاری برای `layers --start <name>` |
+| `chain_layers` | مثلاً `[tor]` = برای هر task یک کانفیگ `-via-tor` هم ساخته شود |
+
+برای ترکیب فقط یک task از `chain: [tor]` داخل همان task استفاده کنید.
+لایه‌ها رایگان‌اند ولی به سرویس محلی خودشان نیاز دارند (پکیج Tor، warp-plus یا
+پروفایل WireGuard وگcf، dnstt-client، یا inbound SOCKS محلی xray/v2ray).
 
 ### بخش `general`
 | فیلد | معنی |
@@ -251,11 +360,56 @@ sha256sum bin/mihomo | awk '{print $1}' > bin/mihomo.sha256
 ### ۹-۷) اجرا روی سرور arm64
 باینری همراه فقط amd64 است؛ install.sh به‌طور خودکار نسخه‌ی `mihomo-linux-arm64` را در زمان نصب دانلود می‌کند.
 
+### ۹-۸) اجرای `proxychains4` از هر پوشه‌ای (دستورهای جهانی)
+`install.sh` یک رَپِر کوچک و میان‌برها را در `/usr/local/bin` (با sudo) یا
+`~/.local/bin` لینک می‌کند. رَپِر مسیر نسبی `-f` را نسبت به ریشه‌ی پروژه حل
+می‌کند و بعد باینری واقعی را صدا می‌زند؛ پس دیگر نیازی به `cd` نیست:
+
+```bash
+proxychains4 -f runtime/proxychains/task1-eu.conf curl -s https://api.ipify.org
+proxychains4 -f task1-eu.conf curl -s https://api.ipify.org
+proxychains4 --task task1-eu curl -s https://api.ipify.org
+~/proxybox/proxychains4 -f runtime/proxychains/task1-eu.conf curl -s ...
+px 1 curl -s https://api.ipify.org
+proxbox configs
+```
+
+`--no-global` لینک‌ها را رد می‌کند؛ `./proxbox-cli shims` دوباره می‌سازد؛
+`./uninstall.sh --shims-only` حذفشان می‌کند.
+
+### ۹-۹) بروزرسانی خود ProxBox (settings حفظ می‌شود)
+```bash
+./update.sh                 # git pull + نصب مجدد + ری‌استارت
+./update.sh --check         # فقط گزارش (exit 2 = بروزرسانی موجود است)
+./update.sh --stash         # تغییرات محلی را stash کن، بروزرسانی، بازگردانی
+./install.sh --update       # همان بروزرسان از داخل نصب‌کننده
+./install.sh --refresh      # بازسازی همین نسخه، بدون git pull
+./proxbox-cli upgrade --check
+```
+
+بروزرسان فقط fast-forward می‌کند. اگر working tree تغییر محلی داشته باشد
+بدون `--stash` دست نمی‌زند و `settings.yaml` + `runtime/providers/` همیشه
+حفظ می‌شوند. نصب‌کننده دپندنس‌های venv، کانفیگ‌های runtime، کران‌جاب‌ها،
+unit سیستم‌دی و دستورهای جهانی را از نو می‌سازد.
+
+### ۹-۱۰) دیدن سرعت (ms) همه‌ی کانفیگ‌ها
+```bash
+./proxbox-cli configs          # شناسه (پورت mixed)، socks، استراتژی، نود، ms — سریع‌ترین اول
+./proxbox-cli configs --refresh
+./proxbox-cli status           # پورت‌ها + نود + ms (سریع‌ترین اول)
+./proxbox-cli sources          # منبع + سریع‌ترین نود + ms
+./proxbox-cli test             # IP خروجی + زمان رفت‌وبرگشت (ms)
+px -l | sx -l                  # اسنپ‌شات کانفیگ‌ها همراه ms (مرتب‌شده، با id)
+```
+
 ## ۱۰) استفاده با proxychains4 — مثال‌های واقعی
 
 ```bash
-# IP خروجی
+# IP خروجی — از هر پوشه‌ای بعد از install.sh
 proxychains4 -f runtime/proxychains/task1-eu.conf curl -s https://api.ipify.org
+proxychains4 -f task1-eu.conf curl -s https://api.ipify.org
+proxychains4 --task task1-eu curl -s https://api.ipify.org
+~/proxybox/proxychains4 -f runtime/proxychains/task1-eu.conf curl -s ...
 
 # کلون گیت
 proxychains4 -f runtime/proxychains/task2-fastest.conf git clone https://github.com/org/repo.git
@@ -294,8 +448,8 @@ sx5 curl -s https://api.ipify.org
 pxip 12                    # IP خروجی task دوازدهم
 ```
 
-همچنین فایل‌های اجرایی آماده در `bin/aliases/` ساخته می‌شوند (`px1`…`px15` و
-`sx1`…`sx15`)؛ بعد از `source ./aliases.sh` مستقیماً در `PATH` هستند.
+همچنین فایل‌های اجرایی آماده در `bin/aliases/` ساخته می‌شوند (`px1`…`pxN` و
+`sx1`…`sxN`)؛ بعد از `source ./aliases.sh` مستقیماً در `PATH` هستند.
 
 ### ۱۰-۲) استفاده با curl / git مستقیم روی SOCKS
 
@@ -445,6 +599,10 @@ curl.exe --socks5-hostname 127.0.0.1:2081 https://api.ipify.org
 | install.sh خطای venv | `sudo apt install python3-venv` و اجرای دوباره |
 | سرویس systemd بالا نمی‌آید | `journalctl -u proxbox -e` — شاید پوشه‌ی پروژه را جابه‌جا کرده‌اید؛ دوباره `sudo ./install.sh` بزنید |
 | بعد از جابه‌جایی پوشه پروژه | `sudo ./uninstall.sh --yes && sudo ./install.sh` (unit سیستم‌دی مسیر مطلق دارد) |
+| `proxychains4` از پوشه‌ی دیگر می‌گوید config not found | `./proxbox-cli shims` (یا `./install.sh --shims-only`) را اجرا کنید؛ `--no-global` عمداً لینک‌ها را رد می‌کند |
+| `proxychains4` هنوز همان باینری apt است | `hash -r` بزنید یا شل جدید باز کنید؛ `command -v proxychains4` باید `/usr/local/bin` یا `~/.local/bin` را نشان دهد |
+| `upgrade` از pull کردن امتناع می‌کند | تغییرات محلی را commit کنید یا `./update.sh --stash` بزنید |
+| `configs` مقدار `ms n/a` نشان می‌دهد | mihomo خاموش است یا نود هنوز history سلامت ندارد؛ `./proxbox-cli start` و بعد `./proxbox-cli configs --refresh` |
 
 ## ۱۳) امنیت و هشدارها
 
@@ -456,15 +614,96 @@ curl.exe --socks5-hostname 127.0.0.1:2081 https://api.ipify.org
 ## ۱۴) حذف کامل
 
 ```bash
-./uninstall.sh          # سوال می‌کند
-./uninstall.sh --yes    # بدون سوال
+./uninstall.sh                # سوال می‌کند
+./uninstall.sh --yes          # بدون سوال
+./uninstall.sh --shims-only   # فقط دستورهای جهانی/سیم‌لینک‌ها حذف شوند
 ```
+حذف‌کننده همچنین شیم‌های `/usr/local/bin` یا `~/.local/bin`، سیم‌لینک‌های
+`~/proxbox` و `~/proxybox` و بلوک PATH که خودش اضافه کرده را پاک می‌کند.
 پکیج apt سیستمی `proxychains4` عمداً باقی می‌ماند (ابزار بی‌ضرر است)؛ حذفش: `sudo apt purge proxychains4`.
 
 ## ۱۵) سوالات متداول
 
 **چرا mihomo و نه sing-box/Xray؟** mihomo پشتیبانی بومی از `proxy-providers` با آپدیت دوره‌ای و health-check دارد؛ دقیقاً همان «subscription خودکار بدون ویرایش JSON» که هدف پروژه بود. sing-box برای این قابلیت به اسکریپت تبدیل خارجی نیاز داشت.
 
-**آیا می‌توانم چند subscription داشته باشم؟** بله — در `runtime/config.yaml` تولیدی هر تعداد provider می‌شود افزود، ولی نسخه فعلی configgen یک provider می‌سازد. برای چند منبع، فایل `proxbox/configgen.py` را باز کنید و در دیکشنری `proxy-providers` موارد جدید اضافه کنید (ده خط کد).
+**آیا می‌توانم چند subscription داشته باشم؟** بله — کافی است در `settings.yaml`
+زیر `subscriptions:` چند منبع بنویسید (هر کدام provider مستقل + مشارکت در
+پروتکل‌ها). فایل پیش‌فرض ۹ منبع رایگان دارد؛ بدون تغییر کد، فقط
+`./proxbox-cli setup` را اجرا کنید.
 
-**مصرف منابع؟** mihomo حدوداً 30–80MB RAM با چند صد نود + health-check; روی هر VPS کوچکی راحت اجرا می‌شود.
+**مصرف منابع؟** mihomo با چند صد نود و health-check حدوداً 30–120MB RAM
+می‌گیرد؛ روی هر VPS کوچکی راحت اجرا می‌شود. سقف‌های
+`protocols.max_per_provider` و `subscriptions[].max_nodes` مصرف را کنترل می‌کنند.
+
+## ۱۶) پروتکل‌ها و لایه‌های رایگان + اجرای کاملاً آفلاین
+
+این نسخه چهار لایه‌ی انتقال اختیاری و هشت provider پروتکلی اضافه کرده است.
+همه چیز رایگان است؛ هیچ اکانت یا سرور پولی لازم نیست.
+
+**providerهای پروتکل و کانفیگ‌های مستقل**
+
+هر منبع به `ss`، `vmess`، `vless`، `trojan`، `hysteria2`، `tuic` و `anytls`
+تجزیه و در `runtime/providers/proto-<name>.yaml` تجمیع می‌شود. نودهای VLESS
+دارای XTLS-Reality در `proto-reality.yaml` هم کپی می‌شوند — پروتکلی مقاوم‌تر
+در برابر DPI. هر پروتکل کانفیگ مستقل با پورت خودش دارد:
+
+| کانفیگ | mixed | SOCKS5 | پروتکل |
+|---|---|---|---|
+| `proto-reality` | 1101 | 2101 | VLESS + XTLS-Reality (مقاوم به DPI) |
+| `proto-vless` | 1102 | 2102 | VLESS |
+| `proto-hysteria2` | 1103 | 2103 | Hysteria2 (QUIC/UDP) |
+| `proto-vmess` | 1104 | 2104 | VMess |
+| `proto-trojan` | 1105 | 2105 | Trojan |
+| `proto-ss` | 1106 | 2106 | Shadowsocks |
+| `proto-anytls` | 1107 | 2107 | AnyTLS |
+| `proto-tuic` | 1108 | 2108 | TUIC |
+
+```bash
+./proxbox-cli protocols          # تعداد نود + سریع‌ترین نود هر پروتکل (ms)
+./proxbox-cli protocols --test   # تست مجدد سلامت و رتبه‌بندی
+./proxbox-cli configs            # همه‌ی کانفیگ‌ها از جمله proto-* + نود + ms
+```
+
+**لایه‌های انتقال خارجی**
+
+| لایه | نقطه‌ی پیش‌فرض | نیازمندی رایگان |
+|---|---|---|
+| `tor` | `127.0.0.1:9050` | `sudo apt install tor` |
+| `warp` | `127.0.0.1:40000` | `./proxbox-cli warp --setup` (WireGuard) یا `bin/warp-plus` |
+| `dnstunnel` | `127.0.0.1:7300` | پل SOCKS از `dnstt-client` / `slipstream` |
+| `v2ray` | `127.0.0.1:10808` | inbound SOCKS محلی `xray`/`v2ray` |
+
+هر لایه هم **مستقل** استفاده می‌شود (`layer-tor` روی 1151/2151 و ...) و هم
+**ترکیبی با همه‌ی کانفیگ‌ها**: با `chain_layers` پیش‌فرض
+`[tor, warp, dnstunnel, v2ray]`، به‌محض بالا آمدن سرویس محلی، برای هر task
+کانفیگ‌هایی مثل `task1-eu-via-tor` و `proto-reality-via-warp` ساخته می‌شود؛
+هر کدام پورت mixed/SOCKS و ms مستقل خودش را در `configs` دارد.
+
+```bash
+./proxbox-cli layers                 # نقطه‌ی اتصال، باز/بسته، ms، تعداد کانفیگ ترکیبی
+./proxbox-cli layers --start tor     # اجرای layers.tor.start_command
+./proxbox-cli warp --setup           # حساب رایگان WARP + پروفایل WireGuard
+./proxbox-cli warp --test            # اندازه‌گیری ms لایه WARP
+./proxbox-cli selftest               # منابع + پروتکل‌ها + لایه‌ها + IP خروجی
+```
+
+روش زنجیره‌کردن: mihomo اجازه‌ی `dialer-proxy` روی گروه پروکسی را نمی‌دهد؛
+بنابراین ProxBox یک provider همراه (`<provider>__<layer>`) می‌سازد که به همان
+فایل نودها اشاره می‌کند ولی `dialer-proxy: layer-<name>` دارد. گروه
+`<task>-via-<layer>` فقط از همان providerهای همراه استفاده می‌کند. این روش با
+`mihomo -t` و تست واقعی IP خروجی اعتبارسنجی شده است.
+
+**نصب و اجرای آفلاین**
+
+```bash
+./install.sh --offline                 # seeds/providers + venv موجود
+./proxbox-cli setup --offline          # بازسازی کانفیگ‌ها فقط از کش محلی
+./proxbox-cli update --offline         # بارگذاری مجدد کش در mihomo
+./proxbox-cli seed --export --limit 80 # ذخیره‌ی کش فعلی در seeds/
+./proxbox-cli seed --restore           # بازگرداندن seeds به runtime/providers/
+```
+
+برای اجرای آفلاین سه چیز از بسته‌ی پروژه لازم است: `bin/mihomo`، `./venv`
+(python + PyYAML) و `seeds/providers/*.yaml`. بقیه‌ی فایل‌ها با
+`setup --offline` محلی ساخته می‌شوند. نودهای رایگان منقضی می‌شوند، پس seed را
+یک کش شروع در نظر بگیرید و هر زمان اینترنت داشتید تازه‌اش کنید.

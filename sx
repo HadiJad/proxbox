@@ -18,6 +18,34 @@ ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${
 TASKS_FILE="$ROOT/runtime/tasks.tsv"
 LISTEN="127.0.0.1"
 
+configs_table() {
+  local snapshot="$ROOT/runtime/configs.tsv"
+  if [ -f "$snapshot" ]; then
+    echo "Available tasks (id / name / mixed / socks / strategy / current node + ms), fastest first:"
+    printf "  %2s  %-19s %-6s %-6s %-11s %-8s %s\n" \
+           "id" "name" "mixed" "socks" "strategy" "ms" "current node"
+    awk -F'\t' '
+      !/^#/ && NF >= 8 {
+        d = $6 + 0
+        key = (d > 0) ? d : ($7 == "dead" ? 999999998 : 999999999)
+        printf "%010d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", key, $1, $2, $3, $4, $5, $6, $8
+      }
+    ' "$snapshot" 2>/dev/null \
+      | sort -t$'\t' -k1,1n \
+      | awk -F'\t' '{
+          ms = ($7 == "" || $7 == "0") ? "-" : $7 "ms"
+          printf "  %2s  %-19s %-6s %-6s %-11s %-8s %s\n",
+                 $2, $3, $4, $5, $6, ms, $8
+        }'
+    echo "  snapshot: $snapshot   (refresh: ./proxbox-cli configs)"
+  else
+    echo "Available tasks (id / name / mixed port / socks port):"
+    awk -F'\t' 'NR>1 {printf "  %2d  %-18s %-6s %s\n", NR-1, $1, $2, ($3==""?"-":$3)}' \
+      "$TASKS_FILE" 2>/dev/null || echo "  (run ./proxbox-cli setup first)"
+    echo "  latency snapshot not generated yet — run: ./proxbox-cli configs"
+  fi
+}
+
 usage() {
   cat <<EOF
 usage: sx <task|port|index> <command> [args...]
@@ -26,14 +54,17 @@ usage: sx <task|port|index> <command> [args...]
     sx 1 curl -s https://api.ipify.org
     sx task3-manual git clone https://github.com/org/repo.git
     sx 1081 wget https://example.com/file.zip
-    sx -l
+    sx -l                       # table with current node + latency (ms)
 
   notes:
-    - uses the task's SOCKS5-only port (2081-2095); if it is not up yet,
-      it falls back to the mixed port (which also speaks SOCKS5).
+    - uses the task's SOCKS5-only port (2081+, incl. protocol/layer ports); if
+      it is not up yet, it falls back to the mixed port (which also speaks SOCKS5).
     - exports ALL_PROXY + HTTP(S)_PROXY as socks5h://127.0.0.1:<port>
       so static Go binaries and *_PROXY-aware tools work too.
+    - protocols/layers:  ./proxbox-cli protocols | ./proxbox-cli layers
     - in a shell:  source ./aliases.sh  -> sx1..sxN
+    - all config views include the current node and its latency in ms;
+      the table is sorted by ms (fastest first) and the id column works with px/sx.
 
   windows / wsl2:
     - sx works INSIDE WSL only (Unix environment variables).
@@ -41,8 +72,7 @@ usage: sx <task|port|index> <command> [args...]
       SOCKS5 127.0.0.1:2081, or:  curl.exe --socks5-hostname 127.0.0.1:2081 URL
     - see README.en.md section 11 / README.fa.md بخش ۱۱
 
-Available tasks (index / name / mixed port / socks port):
-$(awk -F'\t' 'NR>1 {printf "  %2d  %-18s %-6s %s\n", NR-1, $1, $2, ($3==""?"-":$3)}' "$TASKS_FILE" 2>/dev/null || echo "  (run ./proxbox-cli setup first)")
+$(configs_table)
 EOF
 }
 

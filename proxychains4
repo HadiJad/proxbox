@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  ProxBox global proxychains4 wrapper
+#  رَپِر جهانی proxychains4 برای پروژه ProxBox
+#
+#  Why this file exists:
+#    The real proxychains4 resolves `-f runtime/proxychains/task1-eu.conf`
+#    against the CURRENT directory. That fails as soon as you leave the project
+#    folder. This wrapper understands project-relative config paths, so all of
+#    these work from ANY directory on the server:
+#
+#      proxychains4 -f runtime/proxychains/task1-eu.conf curl https://api.ipify.org
+#      proxychains4 -f task1-eu.conf curl https://api.ipify.org
+#      proxychains4 --task task1-eu curl https://api.ipify.org
+#      ~/proxybox/proxychains4 -f runtime/proxychains/task1-eu.conf curl ...
+#
+#  It always execs the *real* system binary (never itself), so proxychains'
+#  LD_PRELOAD behavior is unchanged. Nothing in /etc is modified.
+#
+#  Overrides:
+#      PROXYBOX_ROOT=/path/to/proxbox
+#      PROXYBOX_TASK=task1-eu          (default task when no -f/--task is given)
+#      PROXYBOX_PROXYCHAINS_BIN=/usr/bin/proxychains4
+# =============================================================================
+set -euo pipefail
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"
+ROOT="$(cd "$(dirname "$SELF")" && pwd)"
+
+# If this wrapper was copied (not symlinked) outside the project, look for the
+# real project root. A symlinked install always resolves correctly above.
+find_root() {
+  local candidate
+  for candidate in "${PROXYBOX_ROOT:-}" "$ROOT" "$HOME/proxbox" "$HOME/proxybox"; do
+    if [ -n "$candidate" ] && [ -d "$candidate/runtime/proxychains" ]; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+if ! ROOT="$(find_root)"; then
+  echo "[XX] ProxBox project root not found (looked for runtime/proxychains)." >&2
+  echo "     Set PROXBOX_ROOT=/path/to/proxbox and retry." >&2
+  exit 1
+fi
+
+die() { printf '\033[91m[XX]\033[0m %s\n' "$1" >&2; exit 1; }
+
+# ---------------------------------------------------------------- real binary
+find_real() {
+  if [ -n "${PROXYBOX_PROXYCHAINS_BIN:-}" ]; then
+    [ -x "$PROXYBOX_PROXYCHAINS_BIN" ] && { echo "$PROXYBOX_PROXYCHAINS_BIN"; return 0; }
+    die "PROXYBOX_PROXYCHAINS_BIN is not executable: $PROXYBOX_PROXYCHAINS_BIN"
+  fi
+  local candidate
+  # /usr/bin first: it is the apt package. The .proxbox-backup path is where
+  # install.sh preserves a pre-existing /usr/local/bin/proxychains4.
+  for candidate in \
+      /usr/bin/proxychains4 \
+      /bin/proxychains4 \
+      /usr/local/bin/proxychains4.proxbox-backup \
+      /usr/sbin/proxychains4; do
+    [ -x "$candidate" ] || continue
+    [ "$(readlink -f "$candidate")" = "$SELF" ] && continue
+    echo "$candidate"
+    return 0
+  done
+  local IFS=: dir
+  for dir in $PATH; do
+    candidate="$dir/proxychains4"
+    [ -x "$candidate" ] || continue
+    [ "$(readlink -f "$candidate")" = "$SELF" ] && continue
+    echo "$candidate"
+    return 0
+  done
+  return 1
+}
+
+# ---------------------------------------------------------------- config path
+resolve_conf() {
+  local given="$1"
+  [ -n "$given" ] || return 1
+  if [ -f "$given" ]; then
+    readlink -f "$given"
+    return 0
+  fi
+  if [ -f "$ROOT/$given" ]; then
+    readlink -f "$ROOT/$given"
+    return 0
+  fi
+  if [ -f "$ROOT/runtime/proxychains/$given" ]; then
+    readlink -f "$ROOT/runtime/proxychains/$given"
+    return 0
+  fi
+  if [ -f "$ROOT/runtime/proxychains/$given.conf" ]; then
+    readlink -f "$ROOT/runtime/proxychains/$given.conf"
+    return 0
+  fi
+  return 1
+}
+
+task_conf() {
+  local task="$1"
+  local conf="$ROOT/runtime/proxychains/$task.conf"
+  [ -f "$conf" ] || die "unknown task '$task' — run: proxychains4 --help-tasks"
+  readlink -f "$conf"
+}
+
+# ---------------------------------------------------------------- argument pass
+CONF=""
+TASK="${PROXYBOX_TASK:-}"
+ARGS=()
+PROGRAM_SEEN=0
+
+while [ $# -gt 0 ]; do
+  if [ "$PROGRAM_SEEN" -eq 1 ]; then
+    ARGS+=("$1")
+    shift
+    continue
+  fi
+  case "$1" in
+    -f|--config)
+      [ $# -ge 2 ] || die "$1 needs a config file or task name"
+      CONF="$2"
+      shift 2
+      ;;
+    -f=*|--config=*)
+      CONF="${1#*=}"
+      shift
+      ;;
+    --task|-t)
+      [ $# -ge 2 ] || die "$1 needs a task name"
+      TASK="$2"
+      shift 2
+      ;;
+    --task=*|-t=*)
+      TASK="${1#*=}"
+      shift
+      ;;
+    --help-tasks|--list-tasks)
+      echo "ProxBox tasks (mixed port / socks port / strategy):"
+      awk -F'\t' 'NR>1 {printf "  %-20s %-6s %-6s\n", $1, $2, ($3==""?"-":$3)}' \
+        "$ROOT/runtime/tasks.tsv" 2>/dev/null || true
+      echo
+      echo "usage: proxychains4 -f runtime/proxychains/<task>.conf <command>"
+      echo "       proxychains4 --task <task> <command>"
+      exit 0
+      ;;
+    --)
+      shift
+      ARGS+=("$@")
+      PROGRAM_SEEN=1
+      break
+      ;;
+    -*)
+      # unknown proxychains option: pass it through untouched
+      ARGS+=("$1")
+      shift
+      ;;
+    *)
+      ARGS+=("$1")
+      PROGRAM_SEEN=1
+      shift
+      ;;
+  esac
+done
+
+if [ -n "$CONF" ] && [ -n "$TASK" ]; then
+  die "use either -f <config> or --task <name>, not both"
+fi
+
+if [ -n "$TASK" ]; then
+  CONF="$(task_conf "$TASK")"
+fi
+
+if [ -n "$CONF" ]; then
+  if ! RESOLVED="$(resolve_conf "$CONF")"; then
+    die "config not found: $CONF (also tried $ROOT/runtime/proxychains/)"
+  fi
+  CONF="$RESOLVED"
+  if [ "$PROGRAM_SEEN" -eq 0 ] && [ ${#ARGS[@]} -eq 0 ]; then
+    die "no command given — usage: proxychains4 -f ${CONF#"$ROOT/"} <command> [args...]"
+  fi
+  # Rebuild as: [other proxychains options] -f <absolute> <program> [args]
+  # (the original -f/-f= token was consumed above)
+  ARGS=(-f "$CONF" "${ARGS[@]}")
+fi
+
+REAL="$(find_real)" || die "real proxychains4 binary not found. Install it: sudo apt install proxychains4 (or set PROXYBOX_PROXYCHAINS_BIN)"
+exec "$REAL" "${ARGS[@]}"

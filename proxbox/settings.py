@@ -1,23 +1,130 @@
-"""Load and validate settings.yaml (the single user-editable file)."""
+"""Load and validate settings.yaml (the single user-editable file).
+
+Besides the plain settings, this module derives everything that follows from
+them:
+
+* the list of subscription sources (per-source protocol filters + node caps),
+* the per-protocol mihomo providers (``proto-vless``, ``proto-reality``, ...),
+* the standalone protocol tasks,
+* the external transport layers (Tor / WARP / DNS tunnel / local V2Ray),
+* one chained copy of every task per enabled layer (``task1-eu-via-tor``).
+
+Everything downstream (config generation, proxychains files, latency views,
+fastest policy, px/sx wrappers) simply consumes ``s["tasks"]`` and therefore
+sees the layers, protocols and combined configurations automatically.
+"""
+from __future__ import annotations
+
+import copy
 import re
+import socket
 from pathlib import Path
 
 import yaml
 
+# Protocols the fetcher can parse and write into mihomo provider files.
+FETCH_PROTOCOLS = (
+    "ss",
+    "vmess",
+    "vless",
+    "trojan",
+    "hysteria2",
+    "tuic",
+    "anytls",
+)
+
+# Parse aliases used in share-links / user settings.
+PROTOCOL_ALIASES = {
+    "hy2": "hysteria2",
+    "hysteria-2": "hysteria2",
+    "shadowsocks": "ss",
+    "socks": "socks5",
+    "socks5": "socks5",
+    "reality": "reality",
+}
+
+LAYER_DEFAULTS = {
+    # Tor: the standard local SOCKS5 endpoint. Enable it after installing Tor
+    # (`sudo apt install tor`) or point it at a Tor SOCKS bridge.
+    "tor": {
+        "enabled": False,
+        "kind": "socks5",
+        "server": "127.0.0.1",
+        "port": 9050,
+        "listen_port": 1151,
+        "socks_port": 2151,
+        "port_offset": 100,
+        "udp": False,
+        "chain": [],
+        "start_command": "",
+        "stop_command": "",
+        "description": "Tor SOCKS5 (127.0.0.1:9050)",
+    },
+    # WARP: either a local SOCKS5 bridge (warp-plus/usque) or native mihomo
+    # WireGuard using a wgcf profile (`proxbox-cli warp --setup`).
+    "warp": {
+        "enabled": False,
+        "kind": "socks5",
+        "server": "127.0.0.1",
+        "port": 40000,
+        "listen_port": 1152,
+        "socks_port": 2152,
+        "port_offset": 200,
+        "udp": True,
+        "chain": [],
+        "start_command": "",
+        "stop_command": "",
+        "wg_profile": "runtime/warp/wgcf-profile.conf",
+        "description": "Cloudflare WARP (SOCKS5 or WireGuard)",
+    },
+    # DNS tunnel: a local SOCKS5 bridge produced by dnstt-client / slipstream.
+    "dnstunnel": {
+        "enabled": False,
+        "kind": "socks5",
+        "server": "127.0.0.1",
+        "port": 7300,
+        "listen_port": 1153,
+        "socks_port": 2153,
+        "port_offset": 300,
+        "udp": False,
+        "chain": [],
+        "start_command": "",
+        "stop_command": "",
+        "description": "DNS tunnel local SOCKS bridge",
+    },
+    # V2Ray/Xray: a local SOCKS inbound (xray/v2ray), useful when the core
+    # speaks a protocol mihomo does not support.
+    "v2ray": {
+        "enabled": False,
+        "kind": "socks5",
+        "server": "127.0.0.1",
+        "port": 10808,
+        "listen_port": 1154,
+        "socks_port": 2154,
+        "port_offset": 400,
+        "udp": True,
+        "chain": [],
+        "start_command": "",
+        "stop_command": "",
+        "description": "V2Ray/Xray local SOCKS inbound",
+    },
+}
+
 DEFAULTS = {
     "subscription": {
         "url": "https://shadowmere.xyz/api/b64sub/",
-        "mirror_url": "https://old.shadowmere.akiel.dev/api/b64sub",
+        "mirror_url": "https://cdn.jsdelivr.net/gh/shadowmere/sub@main/b64sub",
         "user_agent": (
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
         ),
         "interval_seconds": 1800,
         "exclude_filter": "",
+        "protocols": list(FETCH_PROTOCOLS),
+        "max_nodes": 200,
     },
-    # Optional: several sources at once. Each entry becomes its own mihomo
-    # proxy-provider; all of them feed every task group. If empty, the single
-    # `subscription:` block above is used (kept for backwards compatibility).
+    # Optional: several free sources at once. Each entry becomes its own mihomo
+    # proxy-provider and also feeds the per-protocol providers.
     "subscriptions": [],
     "general": {
         "listen": "127.0.0.1",
@@ -28,8 +135,6 @@ DEFAULTS = {
         "health_check_url": "https://www.gstatic.com/generate_204",
         "health_check_interval": 300,
     },
-    # Fastest-server policy. Every generated group prefers the alive node with
-    # the lowest latency (ms); `proxbox-cli fastest/maintain` enforce it live.
     "fastest": {
         "enabled": True,
         "tolerance_ms": 0,
@@ -41,23 +146,97 @@ DEFAULTS = {
         "slower_margin_ms": 50,
         "watchdog_minutes": 2,
     },
+    "protocols": {
+        # These become proto-<name>.yaml providers. `reality` is added
+        # automatically as a subset of VLESS nodes.
+        "enabled": list(FETCH_PROTOCOLS),
+        "max_per_provider": 400,
+        # Ready-made standalone configs: one port/group per protocol.
+        "standalone": [
+            {"name": "proto-reality", "protocol": "reality", "port": 1101, "socks_port": 2101, "strategy": "url-test"},
+            {"name": "proto-vless", "protocol": "vless", "port": 1102, "socks_port": 2102, "strategy": "url-test"},
+            {"name": "proto-hysteria2", "protocol": "hysteria2", "port": 1103, "socks_port": 2103, "strategy": "url-test"},
+            {"name": "proto-vmess", "protocol": "vmess", "port": 1104, "socks_port": 2104, "strategy": "url-test"},
+            {"name": "proto-trojan", "protocol": "trojan", "port": 1105, "socks_port": 2105, "strategy": "url-test"},
+            {"name": "proto-ss", "protocol": "ss", "port": 1106, "socks_port": 2106, "strategy": "url-test"},
+            {"name": "proto-anytls", "protocol": "anytls", "port": 1107, "socks_port": 2107, "strategy": "url-test"},
+            {"name": "proto-tuic", "protocol": "tuic", "port": 1108, "socks_port": 2108, "strategy": "url-test"},
+        ],
+    },
+    "layers": copy.deepcopy(LAYER_DEFAULTS),
+    # Layers applied to every task by default. Task-level `chain:` overrides it.
+    # Entries whose layer is not available (auto + closed port) are skipped, so
+    # this is safe on a machine without Tor/WARP/DNS/V2Ray installed.
+    "chain_layers": ["tor", "warp", "dnstunnel", "v2ray"],
     "tasks": [],
-    # Your own dedicated proxies. `static_proxies` accepts full mihomo proxy
-    # dicts; `shadowsocks` is a shorter shortcut for plain SS servers.
     "static_proxies": [],
     "shadowsocks": [],
 }
 
 STRATEGIES = ("url-test", "select", "fallback", "load-balance")
 PROVIDER_NAME_RE = re.compile(r"[^A-Za-z0-9_.-]+")
+PROTOCOL_NAME_RE = re.compile(r"[^a-z0-9-]+")
 
 
 class SettingsError(Exception):
     pass
 
 
+def _deep_merge(base, user):
+    """Recursively merge user values over defaults (dicts only)."""
+    if isinstance(base, dict) and isinstance(user, dict):
+        out = {k: copy.deepcopy(v) for k, v in base.items()}
+        for key, value in user.items():
+            if isinstance(out.get(key), dict) and isinstance(value, dict):
+                out[key] = _deep_merge(out[key], value)
+            else:
+                out[key] = copy.deepcopy(value)
+        return out
+    return copy.deepcopy(user)
+
+
+def _bool(value, default=False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("1", "true", "yes", "on", "auto")
+
+
+def _int(value, default, label="value") -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise SettingsError(f"{label} must be an integer")
+
+
+def _as_list(value) -> list:
+    if value is None or value == "":
+        return []
+    if isinstance(value, (list, tuple, set)):
+        return list(value)
+    if isinstance(value, str):
+        return [part.strip() for part in value.split(",") if part.strip()]
+    return [value]
+
+
+def normalize_protocol(value) -> str:
+    text = str(value or "").strip().lower()
+    text = PROTOCOL_NAME_RE.sub("-", text)
+    return PROTOCOL_ALIASES.get(text, text)
+
+
+def _protocols_from(value, default=None) -> list[str]:
+    out = []
+    for item in _as_list(value if value is not None else default):
+        proto = normalize_protocol(item)
+        if proto and proto not in out:
+            out.append(proto)
+    return out
+
+
 def load_settings(path: Path | None = None) -> dict:
-    """Read settings.yaml, merge shallowly with defaults, validate tasks."""
+    """Read settings.yaml, merge defaults, validate and expand derived tasks."""
     p = Path(path) if path else _settings_file()
     if not p.exists():
         raise SettingsError(
@@ -67,62 +246,70 @@ def load_settings(path: Path | None = None) -> dict:
     with open(p, "r", encoding="utf-8") as f:
         user = yaml.safe_load(f) or {}
 
-    merged = {}
-    for key, default_value in DEFAULTS.items():
-        merged[key] = {**default_value, **(user.get(key) or {})} if isinstance(
-            default_value, dict
-        ) else user.get(key, default_value)
+    merged = _deep_merge(DEFAULTS, user)
 
-    tasks = merged.get("tasks") or []
-    if not tasks:
+    # ---- protocols ------------------------------------------------------
+    protocols = merged.setdefault("protocols", {})
+    protocols["enabled"] = _protocols_from(
+        protocols.get("enabled"), FETCH_PROTOCOLS
+    )
+    protocols["max_per_provider"] = _int(
+        protocols.get("max_per_provider", 400),
+        400,
+        "protocols.max_per_provider",
+    )
+    protocols["standalone"] = _normalize_standalone(protocols.get("standalone"))
+
+    # ---- layers ---------------------------------------------------------
+    layers = merged.setdefault("layers", {})
+    for name, default in LAYER_DEFAULTS.items():
+        layer = layers.get(name)
+        if not isinstance(layer, dict):
+            layer = copy.deepcopy(default)
+            layers[name] = layer
+        # keep defaults for anything the user did not set
+        for key, value in default.items():
+            layer.setdefault(key, copy.deepcopy(value))
+        layer["enabled"] = _resolve_enabled(layer)
+        for key in ("port", "listen_port", "socks_port", "port_offset"):
+            layer[key] = _int(layer.get(key, default[key]), default[key], f"layers.{name}.{key}")
+        layer["chain"] = _as_list(layer.get("chain"))
+        layer["udp"] = _bool(layer.get("udp"), bool(default.get("udp")))
+        if layer["kind"] not in ("socks5", "wireguard", "auto", "protocol"):
+            raise SettingsError(
+                f"layers.{name}.kind must be socks5, wireguard, auto or protocol"
+            )
+
+    merged["chain_layers"] = [str(x) for x in _as_list(merged.get("chain_layers"))]
+
+    # ---- tasks ----------------------------------------------------------
+    raw_tasks = merged.get("tasks") or []
+    if not raw_tasks:
         raise SettingsError(
             "no tasks defined in settings.yaml (at least one entry under 'tasks:' is required)"
         )
-
-    names, ports, socks_ports = [], [], []
-    for i, t in enumerate(tasks, 1):
+    for i, task in enumerate(raw_tasks, 1):
+        if not isinstance(task, dict):
+            raise SettingsError(f"task #{i} must be a mapping")
         for field in ("name", "port", "strategy"):
-            if field not in t:
+            if field not in task:
                 raise SettingsError(f"task #{i} is missing required field '{field}'")
-        if t["strategy"] not in STRATEGIES:
-            raise SettingsError(
-                f"task '{t['name']}': strategy must be one of {', '.join(STRATEGIES)}"
-            )
-        try:
-            t["port"] = int(t["port"])
-        except (TypeError, ValueError):
-            raise SettingsError(f"task '{t['name']}': port must be an integer")
-        if not (1024 <= t["port"] <= 65535):
-            raise SettingsError(
-                f"task '{t['name']}': port {t['port']} out of range (use 1024-65535)"
-            )
-        if t["name"] in names:
-            raise SettingsError(f"duplicate task name: {t['name']}")
-        if t.get("socks_port") is not None:
-            try:
-                t["socks_port"] = int(t["socks_port"])
-            except (TypeError, ValueError):
-                raise SettingsError(f"task '{t['name']}': socks_port must be an integer")
-            if not (1024 <= t["socks_port"] <= 65535):
-                raise SettingsError(
-                    f"task '{t['name']}': socks_port {t['socks_port']} out of range (1024-65535)"
-                )
-            socks_ports.append(t["socks_port"])
-        names.append(t["name"])
-        ports.append(t["port"])
 
-    all_ports = ports + socks_ports
-    if len(all_ports) != len(set(all_ports)):
-        raise SettingsError(f"duplicate ports in tasks/socks_port: {all_ports}")
-
-    # Validate each optional subscription entry.
-    seen = set()
-    for i, src in enumerate(subscription_sources(merged), 1):
+    # validate sources before deriving provider names
+    sources = subscription_sources(merged)
+    seen_sources = set()
+    for i, src in enumerate(sources, 1):
         if not src.get("url"):
             raise SettingsError(f"subscription #{i} is missing 'url'")
-        if src["name"] in seen:
+        if src["name"] in seen_sources:
             raise SettingsError(f"duplicate subscription name: {src['name']}")
-        seen.add(src["name"])
+        seen_sources.add(src["name"])
+
+    merged["tasks"] = _expand_tasks(merged, sources)
+
+    # ---- validation -----------------------------------------------------
+    _validate_tasks(merged["tasks"])
+    _validate_fastest(merged["fastest"])
 
     # Validate the Shadowsocks shortcut list.
     for i, ss in enumerate(merged.get("shadowsocks") or [], 1):
@@ -130,8 +317,235 @@ def load_settings(path: Path | None = None) -> dict:
             if field not in ss:
                 raise SettingsError(f"shadowsocks #{i} is missing '{field}'")
 
-    _validate_fastest(merged["fastest"])
     return merged
+
+
+def _resolve_enabled(layer: dict) -> bool:
+    value = layer.get("enabled", False)
+    if isinstance(value, str) and value.strip().lower() not in ("1", "true", "yes", "on", "false", "0", "no", "off", ""):
+        if value.strip().lower() == "auto":
+            if layer.get("kind") in ("wireguard", "auto"):
+                try:
+                    from .paths import PROJECT_ROOT
+
+                    profile = PROJECT_ROOT / str(layer.get("wg_profile") or "")
+                    if profile.is_file():
+                        return True
+                except Exception:  # noqa: BLE001
+                    pass
+            return _port_open(str(layer.get("server") or "127.0.0.1"), int(layer.get("port") or 0))
+    return _bool(value, False)
+
+
+def _port_open(host: str, port: int, timeout: float = 0.2) -> bool:
+    if not (1 <= port <= 65535):
+        return False
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _normalize_standalone(items) -> list[dict]:
+    out = []
+    for index, item in enumerate(_as_list(items), 1):
+        if isinstance(item, str):
+            item = {"protocol": item}
+        if not isinstance(item, dict):
+            raise SettingsError(f"protocols.standalone #{index} must be a mapping")
+        proto = normalize_protocol(item.get("protocol") or item.get("name") or "")
+        if not proto:
+            raise SettingsError(f"protocols.standalone #{index} is missing 'protocol'")
+        entry = dict(item)
+        entry["protocol"] = proto
+        entry["name"] = str(item.get("name") or f"proto-{proto}")
+        entry.setdefault("strategy", "url-test")
+        out.append(entry)
+    return out
+
+
+def _expand_tasks(s: dict, sources: list[dict]) -> list[dict]:
+    """Add provider refs, protocol tasks, layer tasks and chained variants."""
+    source_names = [src["name"] for src in sources]
+    proto_names = protocol_provider_names(s)
+    valid_providers = list(dict.fromkeys(source_names + proto_names))
+
+    # ---- user tasks -----------------------------------------------------
+    base: list[dict] = []
+    for raw in s["tasks"]:
+        task = dict(raw)
+        proto = normalize_protocol(task.get("protocol") or "")
+        if proto:
+            provider = f"proto-{proto}"
+            if provider not in valid_providers:
+                raise SettingsError(
+                    f"task '{task['name']}': protocol '{proto}' is not enabled "
+                    f"(enable it under protocols.enabled)"
+                )
+            task["protocol"] = proto
+            task["providers"] = [provider]
+        elif task.get("providers"):
+            task["providers"] = [str(p) for p in _as_list(task.get("providers"))]
+            unknown = [p for p in task["providers"] if p not in valid_providers]
+            if unknown:
+                raise SettingsError(
+                    f"task '{task['name']}': unknown provider(s) {unknown}; "
+                    f"known: {valid_providers}"
+                )
+        else:
+            task["providers"] = list(source_names)
+        task["managed"] = _bool(task.get("managed"), True)
+        task.setdefault("kind", "task")
+        base.append(task)
+
+    # ---- standalone protocol configs -----------------------------------
+    for item in s["protocols"]["standalone"]:
+        proto = normalize_protocol(item["protocol"])
+        if proto != "reality" and proto not in s["protocols"]["enabled"]:
+            raise SettingsError(
+                f"protocols.standalone '{item['name']}': protocol '{proto}' "
+                "is not listed under protocols.enabled"
+            )
+        for field in ("port", "strategy"):
+            if field not in item:
+                raise SettingsError(
+                    f"protocols.standalone '{item['name']}' is missing '{field}'"
+                )
+        task = {
+            "name": str(item["name"]),
+            "port": item["port"],
+            "socks_port": item.get("socks_port"),
+            "strategy": item["strategy"],
+            "filter": item.get("filter", ""),
+            "protocol": proto,
+            "providers": [f"proto-{proto}"],
+            "managed": True,
+            "kind": "protocol",
+        }
+        if item.get("lb_strategy"):
+            task["lb_strategy"] = item["lb_strategy"]
+        base.append(task)
+
+    # ---- external transport layers (standalone use) --------------------
+    layer_tasks: list[dict] = []
+    for name, layer in s["layers"].items():
+        if not layer.get("enabled"):
+            continue
+        kind = layer["kind"]
+        task = {
+            "name": f"layer-{name}",
+            "port": layer["listen_port"],
+            "socks_port": layer["socks_port"],
+            "strategy": "select",
+            "filter": "",
+            "providers": [],
+            "managed": False,
+            "kind": "layer",
+            "layer": name,
+        }
+        if kind == "protocol":
+            protos = _protocols_from(layer.get("protocols") or ["reality"])
+            task["protocols"] = protos
+            task["providers"] = [f"proto-{p}" for p in protos]
+            task["strategy"] = layer.get("strategy", "url-test")
+            task["managed"] = True
+        layer_tasks.append(task)
+
+    # ---- combined configs: every task through an enabled layer ----------
+    enabled_layers = {
+        name: layer for name, layer in s["layers"].items() if layer.get("enabled")
+    }
+    # A layer may also request its own targets: `chain: all` or a task list.
+    layer_targets: dict[str, set[str] | None] = {}
+    for name, layer in s["layers"].items():
+        targets = _as_list(layer.get("chain"))
+        if not targets:
+            continue
+        if {"all", "*"} & set(targets):
+            layer_targets[name] = None
+        else:
+            layer_targets[name] = set(targets)
+
+    chained: list[dict] = []
+    for task in base:
+        chain = task.get("chain") if "chain" in task else s.get("chain_layers")
+        chain = _as_list(chain)
+        for layer_name, targets in layer_targets.items():
+            if layer_name in chain:
+                continue
+            if (targets is None or task["name"] in targets) and layer_name in enabled_layers:
+                chain.append(layer_name)
+        for layer_name in chain:
+            layer_name = str(layer_name)
+            if layer_name not in s["layers"]:
+                raise SettingsError(
+                    f"task '{task['name']}': unknown chain layer '{layer_name}'"
+                )
+            layer = enabled_layers.get(layer_name)
+            if layer is None:
+                # Layer not available on this machine (enabled: auto + port
+                # closed). Keep the task unattached instead of failing the
+                # whole project; it appears automatically once the layer is up.
+                continue
+            offset = int(layer["port_offset"])
+            port = int(task["port"]) + offset
+            socks = task.get("socks_port")
+            socks = int(socks) + offset if socks else None
+            child = dict(task)
+            child.update(
+                name=f"{task['name']}-via-{layer_name}",
+                port=port,
+                socks_port=socks,
+                providers=[f"{p}__{layer_name}" for p in task["providers"]],
+                managed=True,
+                kind="chain",
+                layer=layer_name,
+                chain_of=task["name"],
+            )
+            # do not inherit the task-level chain recursively
+            child.pop("chain", None)
+            chained.append(child)
+
+    return base + layer_tasks + chained
+
+
+def _validate_tasks(tasks: list[dict]) -> None:
+    names: list[str] = []
+    ports: list[int] = []
+    for index, task in enumerate(tasks, 1):
+        name = str(task.get("name") or "")
+        if not name:
+            raise SettingsError(f"task #{index} has an empty name")
+        if task["strategy"] not in STRATEGIES:
+            raise SettingsError(
+                f"task '{name}': strategy must be one of {', '.join(STRATEGIES)}"
+            )
+        task["port"] = _int(task.get("port"), 0, f"task '{name}' port")
+        if not (1024 <= task["port"] <= 65535):
+            raise SettingsError(
+                f"task '{name}': port {task['port']} out of range (use 1024-65535)"
+            )
+        if task.get("socks_port") is not None:
+            task["socks_port"] = _int(
+                task["socks_port"], 0, f"task '{name}' socks_port"
+            )
+            if not (1024 <= task["socks_port"] <= 65535):
+                raise SettingsError(
+                    f"task '{name}': socks_port {task['socks_port']} out of range (1024-65535)"
+                )
+        if name in names:
+            raise SettingsError(f"duplicate task name: {name}")
+        names.append(name)
+        ports.append(task["port"])
+        if task.get("socks_port"):
+            ports.append(task["socks_port"])
+    if len(ports) != len(set(ports)):
+        dupes = sorted({p for p in ports if ports.count(p) > 1})
+        raise SettingsError(
+            "duplicate ports across tasks (including generated layer/chain tasks): "
+            f"{dupes}. Change the task port, layer port_offset or layer listen_port."
+        )
 
 
 def _validate_fastest(fast: dict) -> None:
@@ -145,10 +559,7 @@ def _validate_fastest(fast: dict) -> None:
         "watchdog_minutes",
     )
     for key in ints:
-        try:
-            fast[key] = int(fast.get(key, DEFAULTS["fastest"][key]))
-        except (TypeError, ValueError):
-            raise SettingsError(f"fastest.{key} must be an integer")
+        fast[key] = _int(fast.get(key, DEFAULTS["fastest"][key]), DEFAULTS["fastest"][key], f"fastest.{key}")
     if fast["tolerance_ms"] < 0:
         raise SettingsError("fastest.tolerance_ms must be >= 0")
     if fast["top_n"] < 1:
@@ -157,35 +568,68 @@ def _validate_fastest(fast: dict) -> None:
         raise SettingsError("fastest.watchdog_minutes must be >= 1")
 
 
+# --------------------------------------------------------------- providers
+
+def protocol_provider_names(s: dict) -> list[str]:
+    """Return the deterministic per-protocol provider names.
+
+    ``proto-reality`` is always present: it is the VLESS subset that carries
+    XTLS-Reality parameters.
+    """
+    protocols = s.setdefault("protocols", {})
+    enabled = _protocols_from(protocols.get("enabled"), FETCH_PROTOCOLS)
+    names: list[str] = []
+    for proto in list(enabled) + ["reality"]:
+        provider = f"proto-{proto}"
+        if provider not in names:
+            names.append(provider)
+    return names
+
+
+def provider_names(s: dict) -> list[str]:
+    """Every base provider (sources + protocols), in a stable order."""
+    return [src["name"] for src in subscription_sources(s)] + protocol_provider_names(s)
+
+
 def subscription_sources(s: dict) -> list[dict]:
     """Return every configured subscription as a normalized provider dict.
 
-    New style: a `subscriptions:` list (one provider per entry).
-    Old style: a single `subscription:` mapping — still fully supported.
+    New style: a ``subscriptions:`` list (one provider per entry).
+    Old style: a single ``subscription:`` mapping — still fully supported.
     """
     raw = s.get("subscriptions") or []
+    base = s.get("subscription") or DEFAULTS["subscription"]
     if not raw:
-        sub = s["subscription"]
-        raw = [{"name": "shadowmere", **sub}]
+        raw = [{"name": "shadowmere", **base}]
 
-    base = s["subscription"]
     out = []
     for i, item in enumerate(raw, 1):
         item = dict(item or {})
+        if item.get("enabled") is False:
+            continue
         name = str(item.get("name") or f"source{i}")
         name = PROVIDER_NAME_RE.sub("_", name).strip("_") or f"source{i}"
+        protocols = _protocols_from(item.get("protocols"), FETCH_PROTOCOLS)
+        # reality is derived from vless; never request it from a source
+        protocols = [p for p in protocols if p != "reality"]
+        try:
+            max_nodes = int(item.get("max_nodes", base.get("max_nodes", 200)))
+        except (TypeError, ValueError):
+            raise SettingsError(f"subscription '{name}': max_nodes must be an integer")
         out.append(
             {
                 "name": name,
                 "url": item.get("url") or "",
                 "mirror_url": item.get("mirror_url", base.get("mirror_url")),
-                "user_agent": item.get("user_agent") or base["user_agent"],
+                "user_agent": item.get("user_agent") or base.get("user_agent"),
                 "interval_seconds": int(
                     item.get("interval_seconds", base.get("interval_seconds", 1800))
                 ),
                 "exclude_filter": item.get(
                     "exclude_filter", base.get("exclude_filter", "")
                 ),
+                "protocols": protocols or list(FETCH_PROTOCOLS),
+                "max_nodes": max(0, max_nodes),
             }
         )
     return out
@@ -193,4 +637,5 @@ def subscription_sources(s: dict) -> list[dict]:
 
 def _settings_file() -> Path:
     from .paths import SETTINGS_FILE  # local import to avoid cycle
+
     return SETTINGS_FILE

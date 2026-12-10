@@ -23,9 +23,15 @@ RUNTIME_DIR = PROJECT_ROOT / "runtime"
 CONFIG_FILE = RUNTIME_DIR / "config.yaml"
 PROXYCHAINS_DIR = RUNTIME_DIR / "proxychains"
 PROVIDERS_DIR = RUNTIME_DIR / "providers"
+WARP_DIR = RUNTIME_DIR / "warp"
+LAYERS_DIR = RUNTIME_DIR / "layers"
 MIHOMO_PID = RUNTIME_DIR / "mihomo.pid"
 LOGS_DIR = PROJECT_ROOT / "logs"
 MIHOMO_LOG = LOGS_DIR / "mihomo.log"
+
+# Optional bundled seed providers: copied into runtime/providers/ when
+# --offline is used and the local cache is missing.
+SEEDS_DIR = PROJECT_ROOT / "seeds" / "providers"
 
 # generated convenience wrappers (px1, sx1, ...) and shell functions
 ALIASES_DIR = BIN_DIR / "aliases"
@@ -36,6 +42,12 @@ ALIASES_SH = RUNTIME_DIR / "aliases.sh"
 FASTEST_TXT = RUNTIME_DIR / "fastest.txt"
 FASTEST_YAML = RUNTIME_DIR / "fastest.yaml"
 
+# live configuration snapshot: current node + latency (ms) per task.
+# Written by `proxbox-cli configs`, `status`, `maintain` and `update`;
+# read by `px -l` / `sx -l` so they can show ms without the controller.
+CONFIGS_TSV = RUNTIME_DIR / "configs.tsv"
+CONFIGS_JSON = RUNTIME_DIR / "configs.json"
+
 # systemd (only used when install.sh was run with root privileges)
 SERVICE_NAME = "proxbox"
 SERVICE_FILE = Path("/etc/systemd/system/proxbox.service")
@@ -45,4 +57,7 @@ def ensure_dirs() -> None:
     """Create runtime/ and logs/ if missing (idempotent)."""
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
     PROXYCHAINS_DIR.mkdir(parents=True, exist_ok=True)
+    PROVIDERS_DIR.mkdir(parents=True, exist_ok=True)
+    WARP_DIR.mkdir(parents=True, exist_ok=True)
+    LAYERS_DIR.mkdir(parents=True, exist_ok=True)
     LOGS_DIR.mkdir(parents=True, exist_ok=True)

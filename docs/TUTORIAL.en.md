@@ -17,18 +17,28 @@ live in `README.en.md`; here we only follow the practical path.
 2. Created the isolated Python environment in `venv/` and installed deps there only.
 3. Generated configs from `settings.yaml`: `runtime/config.yaml` + proxychains files.
 4. Installed `proxychains4` via apt if it was missing.
-5. If you ran it with sudo: installed and enabled the systemd unit (auto-start on boot).
-6. Started mihomo, downloaded the Shadowmere subscription and ran a smoke test.
+5. Installed the global commands (`proxychains4`, `px`, `sx`, `proxbox`, …) and
+   the `~/proxbox` + `~/proxybox` compatibility symlinks, so you can run them
+   from **any** directory.
+6. If you ran it with sudo: installed and enabled the systemd unit (auto-start on boot).
+7. Started mihomo, downloaded every free source in `settings.yaml` (nine by
+   default), aggregated the per-protocol providers and ran a smoke test.
 
 If you have not installed yet: `./install.sh` (or `sudo ./install.sh`).
 
 ## Step 1 — verify everything is healthy
 
 ```bash
-./proxbox-cli status
+./proxbox-cli status        # ports + current node + latency (ms), fastest first
+./proxbox-cli configs       # every config + node + latency (ms)
 ./proxbox-cli doctor
-./proxbox-cli test
+./proxbox-cli test          # exit IP + round-trip time (ms)
 ```
+
+`configs` writes `runtime/configs.tsv` + `runtime/configs.json`; `px -l` and
+`sx -l` read that snapshot, so the shortcut tables also show the current node
+and its latency in ms, sorted fastest first, with the task id for `px`/`sx`
+(`configs --refresh` re-tests the latency now).
 
 Expected: all ports `listening`; in `test`, each task's exit IP must differ
 from the server's direct IP. Real output captured while testing this bundle:
@@ -48,8 +58,19 @@ proxychains4 -f runtime/proxychains/task1-eu.conf curl -s https://api.ipify.org
 
 You should see the same IP `./proxbox-cli test` reported for task1.
 
+The command above works from **any** directory after `install.sh` (the wrapper
+resolves the relative `-f` path against the project root). You can also use:
+
+```bash
+proxychains4 -f task1-eu.conf curl -s https://api.ipify.org
+proxychains4 --task task1-eu curl -s https://api.ipify.org
+~/proxybox/proxychains4 -f runtime/proxychains/task1-eu.conf curl -s ...
+proxychains4 --help-tasks          # task table
+```
+
 > Note: `-f` means "use THIS config". Your system-wide
-> `/etc/proxychains4.conf` is never modified.
+> `/etc/proxychains4.conf` is never modified — the wrapper only resolves the
+> project-relative path and then `exec`s the real `/usr/bin/proxychains4`.
 
 ## Step 3 — the "one task, one server" pattern
 
@@ -76,6 +97,31 @@ curl --socks5-hostname 127.0.0.1:1081 https://api.ipify.org
 git -c http.proxy=socks5://127.0.0.1:1081 clone ...
 ```
 
+## Step 3b — free protocols and transport layers
+
+Eight protocol configs are generated automatically:
+
+```bash
+./proxbox-cli protocols          # counts + fastest node/ms per protocol
+./proxbox-cli configs            # proto-reality (:1101), proto-vless (:1102), ...
+curl -x http://127.0.0.1:1101 https://api.ipify.org   # Reality (DPI-resistant)
+```
+
+The four optional layers are Tor, WARP, a DNS tunnel and a local V2Ray/Xray
+SOCKS inbound. They work standalone and combined with every task:
+
+```bash
+./proxbox-cli layers                 # endpoints, open/closed, ms, chained count
+./proxbox-cli layers --start tor     # if you configured a start_command
+./proxbox-cli warp --setup           # free WARP WireGuard profile (wgcf)
+./proxbox-cli selftest               # sources + protocols + layers + exit IPs
+```
+
+With `layers.tor.enabled: auto` (the default) and Tor running on `:9050`,
+`setup` creates `task1-eu-via-tor`, `proto-reality-via-tor`, … each on its own
+port and with its own ms in `configs`. Layers that are not installed are skipped
+safely. See README section 16 for the port table and WARP/DNS/V2Ray setup.
+
 ## Step 4 — manual node selection (select group)
 
 ```bash
@@ -94,8 +140,18 @@ switched; `url-test` groups pick the best node themselves.)
 | See fastest servers with ms | `./proxbox-cli fastest` |
 | Re-test and show the top 25 | `./proxbox-cli fastest -n 25 --refresh` |
 | Apply the fastest server to a task | `./proxbox-cli fastest --pick task2-fastest --index 1` |
+| See every config + node + ms | `./proxbox-cli configs` |
+| Per-protocol counts + fastest ms | `./proxbox-cli protocols` |
+| Layer status (Tor/WARP/DNS/V2Ray) | `./proxbox-cli layers` |
+| End-to-end self test | `./proxbox-cli selftest --quick` |
+| Run without internet | `./proxbox-cli setup --offline` |
+| Save the offline seed cache | `./proxbox-cli seed --export --limit 80` |
+| Re-test latency now | `./proxbox-cli configs --refresh` |
 | Replace dead/slow nodes now | `./proxbox-cli maintain` |
 | Refresh subscription now | `./proxbox-cli update` |
+| Update ProxBox itself | `./update.sh` / `./install.sh --update` |
+| Rebuild without git pull | `./install.sh --refresh` |
+| Check for an update only | `./update.sh --check` (exit 2 = update available) |
 | Restart | `./proxbox-cli restart` |
 | Live log | `tail -f logs/mihomo.log` |
 | Full health check | `./proxbox-cli doctor` |
@@ -148,22 +204,36 @@ Then `setup && restart`. Your server appears inside select groups
 | every node times out | your server IP is likely blocked by public nodes; change the `filter` |
 | a port is not listening | `tail -50 logs/mihomo.log` + check YAML and duplicate ports |
 | proxychains prints nothing | temporarily remove `quiet_mode` in `templates/proxychains.conf.tmpl`, then `setup && restart` |
+| `proxychains4` says "config not found" in another directory | `./proxbox-cli shims` (or `./install.sh --shims-only`) |
+| `proxychains4` still runs the apt binary | `hash -r` or open a new shell; `command -v proxychains4` must be `/usr/local/bin` or `~/.local/bin` |
+| `ms n/a` in `configs` | mihomo is stopped or the node has no health history: `./proxbox-cli start` then `./proxbox-cli configs --refresh` |
+| `update.sh` refuses to pull | commit local changes, or run `./update.sh --stash` |
+| a layer stays closed in `layers` | start its local service (`apt install tor`, `warp --setup`, dnstt-client, xray) or set `enabled: false` |
+| install/run without internet | `./install.sh --offline` and `./proxbox-cli setup --offline`; needs `bin/mihomo`, `./venv`, `seeds/providers/` |
 | systemd service issues | `journalctl -u proxbox -e` |
 
 ## Step 9 — complete removal (if ever needed)
 
 ```bash
-./uninstall.sh          # stops the service + deletes the whole folder (asks first)
+./uninstall.sh                # stops the service + deletes the whole folder (asks first)
+./uninstall.sh --yes          # no prompt
+./uninstall.sh --shims-only   # only remove the global commands/symlinks
 ```
+
+The uninstaller also removes the global shims, `~/proxbox` + `~/proxybox`
+symlinks and the PATH block it added.
 
 ---
 
 ## Cheat sheet
 
 ```
-./install.sh --no-start | --no-systemd | --force-download   ← install
-./proxbox-cli  setup|start|stop|restart|status|list|switch|update|test|run|list-sources|doctor|where
-proxychains4 -f runtime/proxychains/<task>.conf <command>   ← final usage
+./install.sh --no-start | --no-systemd | --no-global | --force-download   ← install
+./install.sh --update | --refresh | --check-update | --shims-only          ← update
+./update.sh [--check|--stash]                                              ← self-update
+./proxbox-cli  setup|start|stop|restart|status|configs|list|switch|pick|update|upgrade|shims|test|run|sources|doctor|where
+proxychains4 -f runtime/proxychains/<task>.conf <command>   ← final usage (any directory)
+px <task|port|index> <command>   |   sx <task|port|index> <command>
 ```
 
 **Security reminder:** Shadowmere nodes are public — never send sensitive

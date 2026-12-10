@@ -3,7 +3,7 @@
 > Standalone document. Everything needed to understand, operate, extend and
 > modify the project is here. The Persian twin is `docs/PROJECT.fa.md`.
 >
-> Version in this snapshot: **v1.0.1** · Project root: wherever you extract it (e.g. `~/proxbox`)
+> Version in this snapshot: **v1.1.0** · Project root: wherever you extract it (e.g. `~/proxbox`)
 > (all paths below are relative to the project root unless absolute).
 
 ---
@@ -15,10 +15,18 @@ ProxBox is a **self-contained proxy client** for a Linux server. It combines:
 - **mihomo** (Clash.Meta core, bundled binary) as the proxy engine;
 - one or more **subscription sources** (base64 `ss://` lists or Clash YAML),
   downloaded by Python and cached locally;
-- **15 ready-made tasks**: each task = one mixed listener (SOCKS5 + HTTP) +
-  one SOCKS5-only listener + one mihomo proxy group;
+- **17 ready-made country/job tasks + 8 protocol configs + optional layers**:
+  each task = one mixed listener (SOCKS5 + HTTP) + one SOCKS5-only listener +
+  one mihomo proxy group; `proto-*` configs per protocol (DPI-resistant Reality
+  included) also have their own port and ms;
 - **proxychains4** wrappers (`./px`, `./proxbox-cli run`, generated aliases);
 - **SOCKS5 environment wrappers** (`./sx`, generated aliases);
+- **global commands** (`proxychains4`, `px`, `sx`, `proxbox`, …) so everything
+  works from any directory, including `~/proxybox/proxychains4`;
+- **latency in ms** in every config view (`configs`, `status`, `list`,
+  `sources`, `px -l`, `sx -l`);
+- a **self-updater** (`./update.sh`, `./install.sh --update`,
+  `proxbox-cli upgrade`) that preserves `settings.yaml`;
 - optional **Shadowsocks / any-protocol dedicated servers** owned by you;
 - **automatic source refresh** through a user cron job;
 - an isolated Python venv and zero global Python packages.
@@ -48,14 +56,16 @@ The project is designed to be **relocatable** (anchored to its own folder) and
 
 | Item | Value |
 |---|---|
-| Version | `1.0.1` (`proxbox/__init__.py`) |
+| Version | `1.1.0` (`proxbox/__init__.py`) |
 | Service mode | systemd unit `/etc/systemd/system/proxbox.service` (active) |
 | Unit user | the user that installed with sudo (currently `root`) |
 | mihomo binary | `bin/mihomo` — Mihomo Meta v1.19.34 linux amd64 |
 | Controller | `127.0.0.1:9090`, secret `proxbox-change-me` |
-| Subscription | `https://shadowmere.xyz/api/b64sub/` (plus dead mirror) |
-| Provider cache | `runtime/providers/shadowmere.yaml` (~300–310 nodes) |
-| Tasks | 15 (mixed ports `1081–1095`, socks ports `2081–2095`) |
+| Subscription | nine free sources in `subscriptions:` (Shadowmere, aiboboxx, ripaojiedian, peasoft, anaer, chengaopan, aliilapro, ermaozi, freefq) |
+| Provider cache | `runtime/providers/<source>.yaml` + `proto-*.yaml` (~750 nodes across protocols) |
+| Tasks | 17 country/job tasks (`1081–1097` / `2081–2097`) + 8 protocol configs (`1101–1108` / `2101–2108`) |
+| Layers | Tor / WARP / DNS tunnel / V2Ray (`auto`; standalone `1151–1154` / `2151–2154`, chained `+100…+400`) |
+| Offline seeds | `seeds/providers/*.yaml` (16 files) for `install.sh --offline` / `setup --offline` |
 | Auto-update | user cron, every 30 minutes, log `logs/autoupdate.log` |
 | Python | project-local `venv/` (Python 3.14 in this snapshot) |
 
@@ -78,6 +88,14 @@ Current tasks (also printed by `./proxbox-cli -h` and `./px -l`):
 | 13 | `task13-rotate` | 1093 | 2093 | load-balance | all nodes |
 | 14 | `task14-eu-manual` | 1094 | 2094 | select | EU countries |
 | 15 | `task15-us-manual` | 1095 | 2095 | select | United States |
+| 16 | `task16-reality` | 1096 | 2096 | url-test | `proto-reality` (VLESS + XTLS-Reality) |
+| 17 | `task17-hysteria2` | 1097 | 2097 | url-test | `proto-hysteria2` (QUIC/UDP) |
+
+Protocol configs (standalone, all `url-test`): `proto-reality` 1101/2101,
+`proto-vless` 1102/2102, `proto-hysteria2` 1103/2103, `proto-vmess` 1104/2104,
+`proto-trojan` 1105/2105, `proto-ss` 1106/2106, `proto-anytls` 1107/2107,
+`proto-tuic` 1108/2108. With a layer available, every task and protocol config
+also gets a `<name>-via-<layer>` twin (see §6.5c).
 
 ---
 
@@ -134,8 +152,10 @@ proxbox/
 ├── sx                         ← generic SOCKS5 env runner
 ├── aliases.sh                 ← source it: px1..pxN / sx1..sxN in the shell
 ├── start.sh / stop.sh / status.sh   ← shorthand for proxbox-cli start/stop/status
-├── install.sh                 ← full installer
-├── uninstall.sh               ← stop + remove unit + remove cron + delete folder
+├── install.sh                 ← full installer / refresher
+├── update.sh                  ← self-updater: git pull + install.sh --refresh
+├── proxychains4               ← global wrapper: resolves project-relative -f paths
+├── uninstall.sh               ← remove global shims + stop + remove unit/cron + delete folder
 ├── requirements.txt           ← requests, PyYAML, PySocks (venv only)
 ├── LICENSE                    ← MIT
 ├── README.fa.md / README.en.md
@@ -149,9 +169,13 @@ proxbox/
 │   ├── paths.py               ← every absolute path used by the project
 │   ├── settings.py            ← defaults, merge, validation, source normalization
 │   ├── configgen.py           ← settings -> mihomo config, proxychains, aliases, tsv
-│   ├── fetcher.py             ← download/parse/cache sources into proxies YAML
+│   ├── fetcher.py             ← download/parse/cache sources + proto-* providers
+│   ├── protocols.py           ← share-link parsers (ss/vmess/vless/reality/…)
+│   ├── warp.py                ← free WARP: wgcf profile + warp-plus process
 │   ├── controller.py          ← mihomo REST API client
-│   ├── tester.py              ← exit-IP / direct-IP checks
+│   ├── views.py               ← shared config view: current node + latency (ms)
+│   ├── updater.py             ← self-update engine (git pull + reinstall)
+│   ├── tester.py              ← exit-IP / direct-IP checks + round-trip ms
 │   └── cli.py                 ← argparse commands and command implementations
 ├── templates/
 │   ├── proxychains.conf.tmpl  ← variables: ${CONF_PATH}, ${LISTEN}, ${PORT}
@@ -160,12 +184,18 @@ proxbox/
 │   ├── mihomo                 ← bundled core (amd64; arm64 downloaded on install)
 │   ├── mihomo.sha256          ← sha256 used by install.sh
 │   └── aliases/               ← generated px1..pxN and sx1..sxN
+├── seeds/providers/           ← offline seed cache (source + proto-* YAML)
 ├── runtime/                   ← generated, do not edit
 │   ├── config.yaml
-│   ├── providers/<name>.yaml
+│   ├── providers/<name>.yaml  ← per-source caches
+│   ├── providers/proto-*.yaml ← per-protocol aggregates (reality included)
 │   ├── proxychains/<task>.conf
+│   ├── configs.tsv / configs.json  ← current node + latency (ms) per task
+│   ├── fastest.txt / fastest.yaml  ← fastest servers, lowest ms first
 │   ├── tasks.tsv
 │   ├── aliases.sh
+│   ├── warp/                   ← wgcf profile / warp-plus state
+│   ├── layers/                 ← layer process logs + pid files
 │   ├── proxbox.service        ← generated unit copy (if installed as root)
 │   ├── mihomo.pid             ← background mode only
 │   └── cache.db               ← mihomo cache
@@ -181,9 +211,13 @@ System-level artifacts created by the project:
 |---|---|---|
 | apt package `proxychains4` | `install.sh` if missing | intentionally kept; `sudo apt purge proxychains4` |
 | `/etc/systemd/system/proxbox.service` | `install.sh` (root) | `uninstall.sh` |
-| user crontab entry `# proxbox-autoupdate` | `install.sh` / `proxbox-cli autoupdate --install` | `uninstall.sh` / `--remove` |
+| user crontab entries `# proxbox-autoupdate` / `# proxbox-watchdog` | `install.sh` / `proxbox-cli autoupdate --install` | `uninstall.sh` / `--remove` |
+| global commands in `/usr/local/bin` or `~/.local/bin` | `install.sh` | `uninstall.sh` / `--shims-only` |
+| `~/proxbox` + `~/proxybox` compatibility symlinks | `install.sh` | `uninstall.sh` |
+| marked `~/.local/bin` PATH block (only when sudo is unavailable) | `install.sh` | `uninstall.sh` |
 
-Nothing else is written outside the project folder.
+The global commands are `proxychains4`, `px`, `sx`, `proxbox`,
+`proxbox-update` and `opx`. Use `--no-global` to skip them entirely.
 
 ---
 
@@ -203,7 +237,12 @@ Flags:
 |---|---|
 | `--no-systemd` | do not install the systemd unit |
 | `--no-start` | install only; do not start mihomo |
-| `--no-autoupdate` | do not install the refresh cron job |
+| `--no-autoupdate` | do not install the refresh/watchdog cron jobs |
+| `--no-global` | do not install global commands/symlinks |
+| `--shims-only` | only (re)install the global commands |
+| `--refresh` | rebuild the current checkout (no git pull) |
+| `--update` | delegate to `update.sh` (git pull + refresh) |
+| `--check-update` | report only (exit 2 = update available) |
 | `--force-download` | re-download the mihomo binary |
 
 The installer performs, in order:
@@ -212,10 +251,42 @@ The installer performs, in order:
    `mihomo-linux-<arch>-<ver>.gz` if needed);
 2. creation of the isolated `venv/` and `pip install -r requirements.txt` there;
 3. `apt install proxychains4` if missing;
-4. `./proxbox-cli setup` (downloads sources + generates `runtime/`);
-5. `./proxbox-cli autoupdate --install` (user cron job);
-6. systemd unit generation/installation (root only);
-7. start + smoke test + `doctor`.
+4. `./proxbox-cli setup` (downloads sources + generates `runtime/` + the
+   `configs.tsv/json` latency snapshot);
+5. global command links + `~/proxbox` / `~/proxybox` compatibility symlinks;
+6. `./proxbox-cli autoupdate --install` (user cron jobs);
+7. systemd unit generation/installation (root only);
+8. start + smoke test + `doctor`.
+
+### Update / refresh
+
+```bash
+./update.sh                 # git pull + install.sh --refresh + restart
+./update.sh --check         # report only (exit 2 = update available)
+./update.sh --stash         # stash local changes, update, restore
+./install.sh --update       # same updater from the installer
+./install.sh --refresh      # rebuild current checkout (no git pull)
+./proxbox-cli upgrade --check
+```
+
+`settings.yaml` and `runtime/providers/` are preserved. The update engine only
+fast-forwards and refuses a dirty tree unless `--stash` is used.
+
+### Use from any directory (global commands)
+
+```bash
+proxychains4 -f runtime/proxychains/task1-eu.conf curl -s https://api.ipify.org
+proxychains4 -f task1-eu.conf curl -s https://api.ipify.org
+proxychains4 --task task1-eu curl -s https://api.ipify.org
+~/proxybox/proxychains4 -f runtime/proxychains/task1-eu.conf curl -s ...
+proxychains4 --help-tasks
+px 1 curl -s https://api.ipify.org
+proxbox configs
+```
+
+The wrapper resolves the relative `-f` path against the project root and then
+`exec`s the real binary (`/usr/bin/proxychains4` by default). Override with
+`PROXYBOX_PROXYCHAINS_BIN` / `PROXYBOX_ROOT`.
 
 ### Service management
 
@@ -241,8 +312,10 @@ the select-group auto-pick.
 ./uninstall.sh --yes
 ```
 
-It disables/removes the unit, stops background mihomo, removes the current
-user's autoupdate cron entry, then deletes the whole project folder.
+It removes the global commands/symlinks and the marked PATH block, disables and
+removes the unit, stops background mihomo, removes the current user's cron
+entries, then deletes the whole project folder. `--shims-only` removes only the
+global commands and leaves the project untouched.
 
 ---
 
@@ -292,8 +365,12 @@ subscriptions:
 
 - `name` is sanitized (`[^A-Za-z0-9_.-]` → `_`) and must be unique; it becomes
   the mihomo provider id and the cache file name `runtime/providers/<name>.yaml`.
-- Every provider is included by every task group (`include-all-providers: true`).
+- Every task group lists its providers explicitly in `use:` (no
+  `include-all-providers`), so unused providers and duplicates cannot leak in.
 - The cron step uses the **smallest** `interval_seconds` among all sources.
+- Optional per-entry fields: `mirror_url`, `user_agent`, `protocols` (link-type
+  filter, e.g. `[vless, trojan]`), `max_nodes` (cap after balancing across
+  protocols) and `enabled: false` to skip the source temporarily.
 
 ### 6.3 `general:`
 
@@ -345,6 +422,10 @@ Each task produces:
 | `strategy` | yes | enum | `url-test`, `select`, `fallback`, `load-balance` |
 | `filter` | no | str/regex | node-name filter, case-insensitive by convention; `""` = all |
 | `lb_strategy` | no | str | load-balance only: `round-robin` (default), `consistent-hashing`, `sticky-sessions` |
+| `protocol` | no | str | use only one protocol provider (`reality`, `vless`, `hysteria2`, …) |
+| `providers` | no | list | explicit provider list (source and/or `proto-*` names); default = all sources |
+| `chain` | no | list | layers for this task only (`[tor]`); overrides `chain_layers` |
+| `managed` | no | bool | `false` = fastest watchdog leaves the group alone (used by layer groups) |
 
 Validation rules (`settings.py`):
 
@@ -375,6 +456,90 @@ Then:
 ./px 16 curl -s https://api.ipify.org
 ```
 
+### 6.5b `protocols:` — per-protocol providers and standalone configs
+
+Every downloaded source is parsed into `ss`, `vmess`, `vless`, `trojan`,
+`hysteria2`, `tuic` and `anytls`, then aggregated per protocol into
+`runtime/providers/proto-<name>.yaml`. VLESS nodes with `reality-opts`
+(public key) are also copied into `proto-reality.yaml`.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | list | all seven | protocols aggregated into `proto-*.yaml` |
+| `max_per_provider` | int | `400` | node cap per protocol provider |
+| `standalone` | list | reality/vless/hysteria2/vmess/trojan/ss/anytls/tuic | one local config per protocol |
+
+Each `standalone` entry is `{name, protocol, port, socks_port, strategy}`.
+Default ports are 1101–1108 (mixed) and 2101–2108 (SOCKS5). `reality` is never
+requested from a source; it is derived from VLESS nodes.
+
+Tasks can consume a protocol directly:
+
+```yaml
+  - name: task16-reality
+    port: 1096
+    socks_port: 2096
+    strategy: url-test
+    protocol: reality          # provider becomes proto-reality
+```
+
+`./proxbox-cli protocols` prints node count and the fastest measured node per
+protocol; `--test` refreshes health history first. All protocols remain first
+class in `fastest`, `configs`, `px`/`sx` and the wrappers.
+
+### 6.5c `layers:` and `chain_layers:` — free external transports
+
+Four optional local transports: Tor, Cloudflare WARP, a DNS tunnel and a local
+V2Ray/Xray SOCKS inbound. Each can be used standalone and chained to every
+config.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `layers.<name>.enabled` | bool/str | `auto` | `true`, `false` or `auto` (auto = port open now) |
+| `layers.<name>.kind` | str | `socks5` | `socks5`, `wireguard`, `auto`, `protocol` |
+| `layers.<name>.server` / `port` | str/int | 127.0.0.1:9050/40000/7300/10808 | local SOCKS endpoint |
+| `layers.<name>.listen_port` | int | 1151–1154 | standalone mixed listener for the layer |
+| `layers.<name>.socks_port` | int | 2151–2154 | standalone SOCKS5 listener |
+| `layers.<name>.port_offset` | int | 100/200/300/400 | combined config port = task.port + offset |
+| `layers.<name>.chain` | list | `[]` | `all` or task names that should be chained through it |
+| `layers.<name>.start_command` / `stop_command` | str | `""` | optional process managed by `layers --start/--stop` |
+| `chain_layers` | list | `[tor, warp, dnstunnel, v2ray]` | layers attached to every task when available |
+
+Semantics:
+
+- `enabled: auto` resolves at `load_settings` time (port probe, or a wgcf
+  profile for `kind: wireguard`). A layer that is unavailable is skipped, not
+  fatal, so the shipped defaults work on a machine with no Tor/WARP installed.
+- Combined configs are named `<task>-via-<layer>` and get their own ports.
+- mihomo forbids `dialer-proxy` on a **group**, so ProxBox generates a
+  companion provider `<provider>__<layer>` pointing at the same node file with
+  `dialer-proxy: layer-<name>`. The combined group uses only those providers.
+  This is validated with `mihomo -t` and real exit-IP tests.
+- WARP supports both native mihomo WireGuard (free wgcf profile,
+  `./proxbox-cli warp --setup`) and a local `warp-plus` SOCKS bridge.
+
+```bash
+./proxbox-cli layers                 # endpoints, open/closed, ms, chained count
+./proxbox-cli layers --start tor     # run layers.tor.start_command
+./proxbox-cli warp --setup           # register free WARP + write WireGuard profile
+./proxbox-cli selftest               # test sources, protocols, layers, exit IPs
+```
+
+### 6.5d Offline operation
+
+```bash
+./install.sh --offline                 # seeds/providers + existing ./venv
+./proxbox-cli setup --offline          # rebuild every runtime file, no network
+./proxbox-cli update --offline         # reload cached providers into mihomo
+./proxbox-cli seed --export --limit 80 # copy runtime caches into seeds/providers/
+./proxbox-cli seed --restore           # copy seeds back into runtime/providers/
+```
+
+`refresh_sources(offline=True)` never touches the network: it keeps the cache
+and restores `seeds/providers/*.yaml` for any missing provider, then
+`rebuild_protocol_providers()` regenerates the `proto-*` files locally. An
+offline machine needs `bin/mihomo`, `./venv` and the seed files.
+
 ### 6.6 `shadowsocks:` (optional shortcut for own servers)
 
 ```yaml
@@ -388,7 +553,7 @@ shadowsocks:
 ```
 
 These become mihomo `type: ss` proxies named `my-ss-server`, are added to
-**every** task group (`proxies:` list), and can be selected manually:
+**every direct task group** (`proxies:` list), and can be selected manually:
 
 ```bash
 ./proxbox-cli list -v
@@ -414,7 +579,9 @@ static_proxies:
     servername: example.com
 ```
 
-They are added to every group just like `shadowsocks` entries.
+They are added to every direct task group just like `shadowsocks` entries.
+Protocol (`proto-*`), layer (`layer-*`) and combined (`*-via-*`) groups keep
+their own provider lists so a filter/protocol choice is never bypassed.
 
 ---
 
@@ -479,33 +646,32 @@ kept.
 
 ### Parsing
 
-`fetcher.body_to_proxies()` supports:
+`fetcher.body_to_proxies()` delegates to `proxbox/protocols.py` and supports:
 
-1. **Clash YAML**: if the body parses as a dict with a `proxies` list, it is used
-   directly (any protocol).
-2. **base64/plain `ss://` list**: decoded and parsed as SIP002
-   (`ss://BASE64(method:password)@host:port#name`), converted to:
-   ```yaml
-   - name: ...
-     type: ss
-     server: ...
-     port: 8388
-     cipher: ...
-     password: ...
-     udp: true
-   ```
+1. **Clash YAML**: if the body parses as a dict with a `proxies` list, it is
+   sanitized directly (any protocol mihomo understands).
+2. **share-link lists** (base64 or plain): `ss://`, `vmess://`, `vless://`,
+   `trojan://`, `hysteria2://`/`hy2://`, `tuic://`, `anytls://`, `socks5://`
+   and `http://`, including XTLS-Reality parameters (`pbk`, `sid`, `fp`).
 
-`exclude_filter` is applied to node names. Duplicate names inside one provider
-are renamed with `-dupN` because mihomo dislikes duplicates.
+Each source is filtered by its `exclude_filter` and `protocols`, balanced and
+capped by `max_nodes`, then deduplicated. The same proxies are aggregated into
+`runtime/providers/proto-<protocol>.yaml`; VLESS nodes with Reality keys are
+also written to `proto-reality.yaml`. Duplicate names inside one provider are
+renamed with `-dupN` because mihomo dislikes duplicates.
 
 ### Refresh behavior
 
 | Command | What it does |
 |---|---|
 | `./proxbox-cli setup` | refresh all sources (keeps old cache on failure) + regenerate everything |
+| `./proxbox-cli setup --offline` | keep cache/seeds, rebuild everything locally, no network |
 | `./proxbox-cli update` | refresh all sources + reload providers + auto-pick select groups |
+| `./proxbox-cli update --offline` | reload cached/seeded providers without downloading |
 | `./proxbox-cli sources` | list source URL, interval, cache path, cached node count |
+| `./proxbox-cli protocols` | per-protocol counts + fastest measured node/ms |
 | `./proxbox-cli list-sources` | fetch the first reachable source and print a node preview |
+| `./proxbox-cli seed --export --limit N` | copy providers into `seeds/` for offline installs |
 
 `update` first tries `PUT /providers/proxies/<name>` (mihomo re-reads the local
 file; selections are preserved). If that fails it falls back to a full
@@ -594,7 +760,8 @@ and `exec`s the command. Use it for static binaries and `*_PROXY`-aware tools.
 source ./aliases.sh
 ```
 
-defines `px1..px15`, `sx1..sx15`, `px`, `sx`, `pxip`, `pxlist`, and prepends
+defines `px1..pxN`, `sx1..sxN`, `px`, `sx`, `pxip`, `pxlist`, `pxconfigs`,
+`pxprotocols`, `pxlayers`, `pxselftest`, `pxupdate`, and prepends
 `bin/aliases` and the project root to `PATH`. Generated functions:
 
 ```bash
@@ -624,20 +791,28 @@ table and the complete settings reference). Per-command details:
 
 | Command | Arguments | Behavior |
 |---|---|---|
-| `setup` | — | refresh sources + regenerate runtime files |
+| `setup` | `[--offline]` | refresh sources + regenerate runtime files; `--offline` uses cached/seed files only |
 | `start` | — | start mihomo, wait for ports, auto-pick select groups |
 | `stop` | — | stop mihomo |
 | `restart` | — | stop + start |
-| `status` | — | service mode, binary, every mixed/socks port state |
-| `list` | `-v` | groups, current node, node count; `-v` lists every node |
+| `status` | — | service mode, binary, ports, current node + latency (ms) |
+| `configs` (`conf`, `show`) | `[--refresh] [--json]` | every config path + current node + latency (ms); writes `configs.tsv/json` |
+| `list` | `-v` | groups, current node + ms, node count; `-v` lists every node |
 | `switch` | `<group> <node>` | manual switch in a `select` group |
 | `pick` | `[task] [--regex R]` | fastest alive node; triggers a group delay test if history is empty |
 | `fastest` (`top`) | `[-n N] [--regex R] [--refresh] [--task T] [--pick T] [--index K] [--best-all]` | rank servers by ms (lowest first), show them, and optionally pin one to a config; writes `runtime/fastest.txt/yaml` |
 | `maintain` (`watchdog`) | `[--refresh] [--all] [--dry-run] [--quiet] [--json]` | enforce the fastest policy now: replace dead select nodes, re-test dead url-test/fallback groups |
-| `update` | `--quiet` | refresh sources, reload providers, re-pick fastest alive nodes |
+| `update` | `[--quiet] [--offline]` | refresh sources, reload providers, re-pick fastest alive nodes; `--offline` reloads cache only |
+| `protocols` | `[--test] [--json]` | per-protocol node count + fastest measured node/ms |
+| `layers` | `[--json] [--test] [--start NAME] [--stop NAME]` | Tor/WARP/DNS/V2Ray endpoints, open ports, ms, chained configs |
+| `warp` | `[--setup] [--force] [--start] [--stop] [--show] [--test]` | free Cloudflare WARP: wgcf WireGuard profile or warp-plus SOCKS |
+| `selftest` | `[--quick] [--json] [--limit N]` | sources + protocols + layers + exit IP/ms of every config |
+| `seed` | `[--export] [--restore] [--limit N]` | export/restore `seeds/providers/*.yaml` for offline installs |
+| `upgrade` (`self-update`) | `[--check] [--force] [--stash] [--ref R] [--no-install] [--no-fetch] [--json]` | update ProxBox itself (git pull + reinstall), preserving settings |
+| `shims` | `[--remove]` | install/remove global commands |
 | `autoupdate` | `--install` / `--remove` | manage both cron jobs (source refresh + fastest watchdog; no flag = status) |
-| `sources` | — | sources, intervals, cache files, node counts |
-| `test` | `--skip-direct` | exit IP per task + direct IP (2 attempts per URL) |
+| `sources` | — | sources, intervals, cache files, node counts + fastest node/ms |
+| `test` | `--skip-direct` | exit IP + round-trip ms per task + direct IP (2 attempts per URL) |
 | `run` | `<task> -- <cmd...>` | proxychains4 for one task (name/port/index) |
 | `list-sources` | — | fetch first source and preview node names |
 | `doctor` | — | full health check; exit 1 on critical failures |
@@ -723,6 +898,20 @@ socks5 127.0.0.1 <mixed port>
 `localnet` lines are important: they keep loopback/LAN traffic (e.g. the CLI
 talking to the local mihomo API) out of the tunnel.
 
+### `runtime/configs.tsv` and `runtime/configs.json`
+
+Live snapshot written by `configs`, `status`, `list`, `maintain`, `update` and
+`start` (best effort; mihomo may be stopped):
+
+```
+# index / name / mixed / socks / strategy / delay_ms / status / node / config
+1	task1-eu	1081	2081	url-test	305	alive	🇩🇪 Nuremberg, BY, Germany	/abs/runtime/proxychains/task1-eu.conf
+...
+```
+
+`px -l` and `sx -l` read this file, so the shortcut tables show the current
+node and its latency in ms without contacting the controller.
+
 ### `runtime/tasks.tsv`
 
 ```
@@ -731,7 +920,7 @@ task1-eu	1081	2081
 ...
 ```
 
-Used by `px`/`sx` and by `-h`.
+Used by `px`/`sx` as the fallback task table.
 
 ### `runtime/aliases.sh` and `bin/aliases/*`
 
@@ -749,7 +938,8 @@ Absolute anchors derived from `__file__`:
 `PROJECT_ROOT`, `SETTINGS_FILE`, `TEMPLATES_DIR`, `PROXYCHAINS_TMPL`,
 `SERVICE_TMPL`, `BIN_DIR`, `MIHOMO_BIN`, `MIHOMO_SHA256`, `RUNTIME_DIR`,
 `CONFIG_FILE`, `PROXYCHAINS_DIR`, `PROVIDERS_DIR`, `MIHOMO_PID`, `LOGS_DIR`,
-`MIHOMO_LOG`, `ALIASES_DIR`, `TASKS_FILE`, `ALIASES_SH`, `SERVICE_NAME`,
+`MIHOMO_LOG`, `ALIASES_DIR`, `TASKS_FILE`, `ALIASES_SH`, `CONFIGS_TSV`,
+`CONFIGS_JSON`, `FASTEST_TXT`, `FASTEST_YAML`, `SERVICE_NAME`,
 `SERVICE_FILE`, `ensure_dirs()`.
 
 Add a new generated file here first, then use it in `configgen.py`.
@@ -769,7 +959,9 @@ Add a new generated file here first, then use it in `configgen.py`.
 - `_write_aliases(s)` — `runtime/aliases.sh` + `bin/aliases/pxN,sxN`.
 - `_write_tasks_tsv(s)` — task table.
 - `generate_configs(settings_path=None)` — writes config, proxychains files,
-  task table, aliases; creates empty provider files when missing.
+  task table, aliases; creates empty provider files when missing. Proxychains
+  templates receive `TASK_NAME` / `TASK_INDEX`, and a live
+  `configs.tsv`/`configs.json` snapshot is attempted (best effort).
 
 ### `fetcher.py`
 
@@ -800,6 +992,30 @@ Thin `urllib` client. Methods:
 | `group_delay(group, url, timeout)` | `GET /group/<group>/delay?url=...&timeout=...` |
 
 Errors (HTTP error, unreachable, timeout) become `ControllerError`.
+
+### `views.py`
+
+Shared "current node + latency (ms)" view used by every UI surface.
+
+- `latest_delay(proxy)` — newest positive delay in ms from history.
+- `snapshot(settings, controller=None)` — one row per task: ports, strategy,
+  config path, selected node, `delay`, `status`, `node_count`.
+- `provider_fastest(settings, source, controller=None)` — fastest measured
+  node of one provider (used by `sources`).
+- `write_configs(rows)` / `write_snapshot(settings, controller=None)` — persist
+  `runtime/configs.tsv` + `runtime/configs.json`; never raises when mihomo is
+  down (`ms n/a` instead).
+
+### `updater.py`
+
+Self-update engine behind `./update.sh` and `proxbox-cli upgrade`.
+
+- `check(fetch=True)` — JSON-friendly report (version, commit, behind/ahead,
+  dirty, `update_available`).
+- `pull(ref=None, stash=False)` — fast-forward only; refuses a dirty tree
+  unless `--stash`, then restores the stash and reports conflicts.
+- `reinstall()` — runs `install.sh --refresh` with `PROXBOX_UPGRADE=1`.
+- `current_version()` — reads `__version__` from disk after the pull.
 
 ### `tester.py`
 
@@ -986,10 +1202,16 @@ that function if you need different tuning.
 
 - Backup: copy `settings.yaml` + `docs/` + `bin/mihomo.sha256` (or the whole
   folder). `runtime/` is regenerable; `venv/` is disposable.
-- Upgrade code: replace `proxbox/`, `templates/`, `px`, `sx`, `aliases.sh`,
-  `proxbox-cli`, `install.sh`, `uninstall.sh`; run `./proxbox-cli setup` and
-  restart. Keep `settings.yaml`.
-- Rollback: restore the previous folder and run `setup && restart`.
+- Upgrade code: run `./update.sh` (or `./install.sh --update`). It fast-forwards
+  the git checkout, then rebuilds venv deps, `runtime/`, cron, systemd and the
+  global commands. Keep `settings.yaml`; it is never overwritten.
+- Check before updating: `./update.sh --check` / `./proxbox-cli upgrade --check`
+  (exit 2 = update available). Machine-readable: `--json`.
+- Dirty working tree: commit first, or `./update.sh --stash` (stash → pull →
+  restore; a conflicting restore is reported, not silently discarded).
+- Rebuild without git: `./install.sh --refresh`.
+- Rollback: restore the previous folder (or `git reset --hard <commit>`) and run
+  `./install.sh --refresh`.
 - Moving the folder: the systemd unit contains absolute paths. Run
   `sudo ./uninstall.sh --yes` in the old location (or remove the unit manually)
   and `sudo ./install.sh` in the new one.
@@ -1004,14 +1226,27 @@ that function if you need different tuning.
 ./proxbox-cli status / list / test / doctor
 ./proxbox-cli sources / update / autoupdate
 
+# configs + latency (ms)
+./proxbox-cli configs
+./proxbox-cli configs --refresh --json
+px -l | sx -l
+
+# update ProxBox itself
+./update.sh --check
+./update.sh
+./install.sh --refresh
+
 # pick live nodes
 ./proxbox-cli pick
 ./proxbox-cli pick task15-us-manual
 
-# use
-./px 1 curl -s https://api.ipify.org
-./sx 1 curl -s https://api.ipify.org
-./px 13 curl -s https://api.ipify.org     # rotating exit IPs
+# use (from any directory)
+proxychains4 -f runtime/proxychains/task1-eu.conf curl -s https://api.ipify.org
+proxychains4 --task task1-eu curl -s https://api.ipify.org
+~/proxybox/proxychains4 -f runtime/proxychains/task1-eu.conf curl -s ...
+px 1 curl -s https://api.ipify.org
+sx 1 curl -s https://api.ipify.org
+px 13 curl -s https://api.ipify.org     # rotating exit IPs
 source ./aliases.sh && px5 curl -s https://api.ipify.org
 
 # direct SOCKS / HTTP

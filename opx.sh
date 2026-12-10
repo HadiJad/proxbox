@@ -33,7 +33,8 @@ fi
 shift
 
 # ---- locate the ProxBox project / پیدا کردن مسیر پروژه ----
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SELF="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(cd "$(dirname "$SELF")" && pwd)"
 PROXBOX_DIR_CANDIDATES=(
     "${PROXBOX_DIR:-}"      # explicit override:  PROXBOX_DIR=/path opx ...
     "$SCRIPT_DIR"           # script placed inside the ProxBox folder
@@ -84,6 +85,17 @@ fi
 
 echo "[opx] task   : $TASK"
 echo "[opx] proxy  : 127.0.0.1:$PORT  (same proxy as: proxychains4 -f $CONF)"
+# show the current node + latency (ms) from the shared config snapshot, if present
+CONF_SNAPSHOT="$PB_DIR/runtime/configs.tsv"
+if [ -f "$CONF_SNAPSHOT" ]; then
+    NODE_MS="$(awk -F'\t' -v t="$TASK" '
+        !/^#/ && $2==t {
+            ms = ($6=="" || $6=="0") ? "-" : $6 "ms"
+            printf "%s (%s)", $8, ms
+            exit
+        }' "$CONF_SNAPSHOT" 2>/dev/null || true)"
+    [ -n "$NODE_MS" ] && echo "[opx] current: $NODE_MS"
+fi
 echo "[opx] check  : curl -s --proxy socks5h://127.0.0.1:$PORT https://api.ipify.org"
 echo "[opx] this run only — plain 'opencode' still uses the server IP"
 

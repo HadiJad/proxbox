@@ -17,6 +17,34 @@ ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${
 TASKS_DIR="$ROOT/runtime/proxychains"
 TASKS_FILE="$ROOT/runtime/tasks.tsv"
 
+configs_table() {
+  local snapshot="$ROOT/runtime/configs.tsv"
+  if [ -f "$snapshot" ]; then
+    echo "Available tasks (id / name / mixed / socks / strategy / current node + ms), fastest first:"
+    printf "  %2s  %-19s %-6s %-6s %-11s %-8s %s\n" \
+           "id" "name" "mixed" "socks" "strategy" "ms" "current node"
+    awk -F'\t' '
+      !/^#/ && NF >= 8 {
+        d = $6 + 0
+        key = (d > 0) ? d : ($7 == "dead" ? 999999998 : 999999999)
+        printf "%010d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", key, $1, $2, $3, $4, $5, $6, $8
+      }
+    ' "$snapshot" 2>/dev/null \
+      | sort -t$'\t' -k1,1n \
+      | awk -F'\t' '{
+          ms = ($7 == "" || $7 == "0") ? "-" : $7 "ms"
+          printf "  %2s  %-19s %-6s %-6s %-11s %-8s %s\n",
+                 $2, $3, $4, $5, $6, ms, $8
+        }'
+    echo "  snapshot: $snapshot   (refresh: ./proxbox-cli configs)"
+  else
+    echo "Available tasks (id / name / mixed port / socks port):"
+    awk -F'\t' 'NR>1 {printf "  %2d  %-18s %-6s %s\n", NR-1, $1, $2, ($3==""?"-":$3)}' \
+      "$TASKS_FILE" 2>/dev/null || echo "  (run ./proxbox-cli setup first)"
+    echo "  latency snapshot not generated yet — run: ./proxbox-cli configs"
+  fi
+}
+
 usage() {
   cat <<EOF
 usage: px <task|port|index> <command> [args...]
@@ -25,12 +53,21 @@ usage: px <task|port|index> <command> [args...]
     px 1 curl -s https://api.ipify.org
     px task1-eu git clone https://github.com/org/repo.git
     px 1081 wget https://example.com/file.zip
-    px -l
+    px -l                       # table with current node + latency (ms)
+
+  global (works from any directory after ./install.sh):
+    proxychains4 -f runtime/proxychains/task1-eu.conf curl -s https://api.ipify.org
+    proxychains4 -f task1-eu.conf curl -s https://api.ipify.org
+    proxychains4 --task task1-eu curl -s https://api.ipify.org
+    ~/proxybox/proxychains4 -f runtime/proxychains/task1-eu.conf curl ...
 
   notes:
     - proxychains4 is used with the task's mixed (SOCKS5+HTTP) port.
-    - for a pure SOCKS5 path use:  ./sx <task> <command>
+    - for a pure SOCKS5 path use:  sx <task> <command>
+    - protocols/layers:  ./proxbox-cli protocols | ./proxbox-cli layers
     - in a shell:  source ./aliases.sh  -> px1..pxN
+    - all config views include the current node and its latency in ms;
+      the table is sorted by ms (fastest first) and the id column works with px/sx.
 
   windows / wsl2:
     - px and proxychains4 work INSIDE WSL only (LD_PRELOAD).
@@ -38,8 +75,7 @@ usage: px <task|port|index> <command> [args...]
       HTTP 127.0.0.1:1081, or:  curl.exe -x http://127.0.0.1:1081 URL
     - see README.en.md section 11 / README.fa.md بخش ۱۱
 
-Available tasks (index / name / mixed port / socks port):
-$(awk -F'\t' 'NR>1 {printf "  %2d  %-18s %-6s %s\n", NR-1, $1, $2, ($3==""?"-":$3)}' "$TASKS_FILE" 2>/dev/null || echo "  (run ./proxbox-cli setup first)")
+$(configs_table)
 EOF
 }
 

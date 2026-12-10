@@ -19,9 +19,10 @@ from datetime import datetime
 
 import yaml
 
+from . import views
 from .controller import Controller, ControllerError
 from .paths import FASTEST_TXT, FASTEST_YAML, PROVIDERS_DIR, RUNTIME_DIR
-from .settings import subscription_sources
+from .settings import protocol_provider_names, subscription_sources
 
 
 def controller_from_settings(s: dict) -> Controller:
@@ -33,14 +34,7 @@ def controller_from_settings(s: dict) -> Controller:
 
 def _latest_delay(node: dict) -> tuple[int, str | None]:
     """Return (newest positive delay, its timestamp) from a proxy history."""
-    for entry in reversed(node.get("history") or []):
-        try:
-            delay = int(entry.get("delay") or 0)
-        except (TypeError, ValueError):
-            delay = 0
-        if delay > 0:
-            return delay, entry.get("time")
-    return 0, None
+    return views.latest_delay(node)
 
 
 def _age_seconds(stamp: str | None) -> float | None:
@@ -98,7 +92,7 @@ def collect_nodes(
             rx = re.compile(re.escape(regex), re.I)
 
     nodes: list[dict] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     for prov in _providers(c):
         try:
             info = c.provider_info(prov["name"])
@@ -108,11 +102,11 @@ def collect_nodes(
             if not isinstance(p, dict):
                 continue
             name = str(p.get("name") or "")
-            if not name or name in seen:
+            if not name or (prov["name"], name) in seen:
                 continue
             if rx and not rx.search(name):
                 continue
-            seen.add(name)
+            seen.add((prov["name"], name))
             delay, stamp = _latest_delay(p)
             alive = bool(p.get("alive")) and delay > 0
             if alive and stale_after > 0:
@@ -134,6 +128,7 @@ def collect_nodes(
             0 if n["alive"] else 1,
             n["delay"] if n["alive"] else 10**9,
             n["name"].lower(),
+            n["provider"],
         )
     )
     return nodes
@@ -144,8 +139,9 @@ def collect_nodes(
 def _proxy_defs(s: dict) -> dict[str, dict]:
     """Load the full proxy definition of every provider node (for fastest.yaml)."""
     defs: dict[str, dict] = {}
-    for src in subscription_sources(s):
-        path = PROVIDERS_DIR / f"{src['name']}.yaml"
+    names = [src["name"] for src in subscription_sources(s)] + protocol_provider_names(s)
+    for name in names:
+        path = PROVIDERS_DIR / f"{name}.yaml"
         if not path.exists():
             continue
         try:
@@ -175,6 +171,16 @@ def write_fastest(nodes: list[dict], s: dict, limit: int | None = None) -> tuple
     if limit is None:
         limit = int(s.get("fastest", {}).get("top_n", 15))
     alive = [n for n in nodes if n["alive"]]
+    # provider-aware ranking can contain the same node name through a direct
+    # provider and through a chained provider; keep the fastest occurrence.
+    unique: list[dict] = []
+    seen_names: set[str] = set()
+    for node in alive:
+        if node["name"] in seen_names:
+            continue
+        seen_names.add(node["name"])
+        unique.append(node)
+    alive = unique
     top = alive[:limit] if limit and limit > 0 else alive
 
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -223,13 +229,20 @@ def matches_task(task: dict, name: str) -> bool:
         return True
 
 
-def _best_for(task: dict, nodes: list[dict], allowed: set[str], max_delay: int) -> dict | None:
+def _best_for(
+    task: dict,
+    nodes: list[dict],
+    allowed: set[str],
+    max_delay: int,
+    allowed_providers: set[str] | None = None,
+) -> dict | None:
     """Fastest alive node that belongs to the group and matches its filter."""
     alive = [
         n
         for n in nodes
         if n["alive"]
         and (not allowed or n["name"] in allowed)
+        and (not allowed_providers or n["provider"] in allowed_providers)
         and matches_task(task, n["name"])
     ]
     if max_delay > 0:
@@ -257,7 +270,9 @@ def best_node_for_task(
     max_delay: int = 0,
 ) -> dict | None:
     allowed = set(c.group(task["name"]).get("all") or [])
-    return _best_for(task, nodes, allowed, max_delay)
+    return _best_for(
+        task, nodes, allowed, max_delay, set(task.get("providers") or [])
+    )
 
 
 # ------------------------------------------------------------------ maintain
@@ -299,7 +314,16 @@ def maintain(
             break
         time.sleep(2)
 
+    by_key = {(n["provider"], n["name"]): n for n in nodes}
     by_name = {n["name"]: n for n in nodes}
+
+    def _lookup(task: dict, node_name: str) -> dict | None:
+        for provider in task.get("providers") or []:
+            found = by_key.get((provider, node_name))
+            if found is not None:
+                return found
+        return by_name.get(node_name)
+
     try:
         groups = c.proxies().get("proxies", {})
     except ControllerError as e:
@@ -319,12 +343,15 @@ def maintain(
 
     for t in s["tasks"]:
         name = t["name"]
+        if t.get("managed") is False:
+            # standalone layer listeners have a single node and no provider
+            continue
         g = groups.get(name)
         if not g:
             dead.append({"task": name, "reason": "group missing"})
             continue
         current = g.get("now") or ""
-        cur = by_name.get(current)
+        cur = _lookup(t, current)
         cur_delay = cur["delay"] if cur else 0
         cur_alive = bool(cur and cur["alive"])
 
@@ -341,7 +368,9 @@ def maintain(
                 cur_alive = True
 
         allowed = set(g.get("all") or [])
-        best = _best_for(t, nodes, allowed, max_delay)
+        best = _best_for(
+            t, nodes, allowed, max_delay, set(t.get("providers") or [])
+        )
         current_dead = bool(current) and not cur_alive
 
         if not current and t["strategy"] == "select":
@@ -391,7 +420,7 @@ def maintain(
                         )
                     except ControllerError as e:
                         dead.append({"task": name, "reason": f"switch failed: {e}"})
-            elif not best:
+            elif not best and allowed:
                 dead.append({"task": name, "reason": "no alive matching node"})
                 if not dry_run and nodes:
                     try:
@@ -409,13 +438,19 @@ def maintain(
                     except ControllerError:
                         pass
                 dead.append({"task": name, "node": current, "reason": "re-tested"})
-            elif not best and nodes:
+            elif not best and allowed:
                 dead.append({"task": name, "reason": "no alive matching node"})
 
     if write:
         try:
             write_fastest(nodes, s, limit=int(fast.get("top_n", 15)))
         except Exception:  # noqa: BLE001 — artifacts are best effort
+            pass
+        try:
+            # keep runtime/configs.tsv + configs.json (node + ms per task)
+            # in sync for `proxbox-cli configs`, `px -l` and `sx -l`.
+            views.write_snapshot(s, c)
+        except Exception:  # noqa: BLE001 — informational cache only
             pass
 
     return {

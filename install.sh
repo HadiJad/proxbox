@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  ProxBox installer — Ubuntu Server / Debian (command-line only)
+#  ProxBox installer / refresher — Ubuntu Server / Debian (command-line only)
 #
 #  What it does:
 #    1. verifies the bundled mihomo binary (sha256 + run test)
@@ -10,41 +10,78 @@
 #    3. generates runtime configs from settings.yaml
 #       (runtime/config.yaml + runtime/proxychains/<task>.conf)
 #    4. installs proxychains4 via apt if missing (system package)
-#    5. if run as root/sudo: installs and starts the systemd unit
+#    5. installs GLOBAL commands: proxychains4, px, sx, proxbox, proxbox-update
+#       (into /usr/local/bin with sudo, else ~/.local/bin) and creates
+#       ~/proxbox + ~/proxybox compatibility symlinks. This is what makes
+#       `proxychains4 -f runtime/proxychains/task1-eu.conf ...` work from any
+#       directory on the server.
+#    6. if run as root/sudo: installs and starts the systemd unit
 #       (skip with --no-systemd)
-#    6. starts mihomo and runs a smoke test + doctor
+#    7. starts mihomo and runs a smoke test + doctor
 #
 #  Usage:
 #      ./install.sh                 # full install (auto-start + systemd if root)
+#      ./install.sh --update        # self-update: git pull + refresh + restart
+#      ./install.sh --check-update  # only report if a newer commit exists
+#      ./install.sh --refresh       # rebuild the current checkout (no git pull)
 #      ./install.sh --no-systemd    # do not install the systemd unit
 #      ./install.sh --no-start      # install everything but do not start
 #      ./install.sh --no-autoupdate # do not install the refresh cron job
+#      ./install.sh --no-global     # do not install global commands
+#      ./install.sh --shims-only    # only (re)install the global commands
+#      ./install.sh --offline       # no network: seeds/providers + cached venv
 #      ./install.sh --force-download# re-download the mihomo binary
 #
-#  Isolation promise: the project only touches its own folder. The only
-#  system-level changes are: apt package `proxychains4` (if missing) and,
-#  optionally, /etc/systemd/system/proxbox.service.
+#  Updating later:  ./update.sh   |   ./install.sh --update   |   proxbox upgrade
+#
+#  Isolation promise: the project only touches its own folder, plus the
+#  explicitly requested global commands/symlinks and, optionally, the apt
+#  package `proxychains4` and /etc/systemd/system/proxbox.service. Uninstall
+#  with ./uninstall.sh (it removes the global commands too).
 # =============================================================================
 set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT"
 
 # ---------------------------------------------------------------- flags
 NO_START=0
 NO_SYSTEMD=0
 FORCE_DOWNLOAD=0
 NO_AUTOUPDATE=0
-for arg in "$@"; do
+NO_GLOBAL=0
+REFRESH=0
+SHIMS_ONLY=0
+CHECK_UPDATE=0
+OFFLINE=0
+UPDATE_REQUESTED=0
+UPDATE_ARGS=()
+RAW_ARGS=("$@")
+for arg in "${RAW_ARGS[@]}"; do
+  case "$arg" in
+    --update|--upgrade) UPDATE_REQUESTED=1 ;;
+    *) UPDATE_ARGS+=("$arg") ;;
+  esac
+done
+if [ "$UPDATE_REQUESTED" -eq 1 ]; then
+  printf '\033[2m[--]\033[0m delegating to the ProxBox self-updater ...\n'
+  exec "$ROOT/update.sh" "${UPDATE_ARGS[@]}"
+fi
+for arg in "${RAW_ARGS[@]}"; do
   case "$arg" in
     --no-start) NO_START=1 ;;
     --no-systemd) NO_SYSTEMD=1 ;;
     --no-autoupdate) NO_AUTOUPDATE=1 ;;
+    --no-global) NO_GLOBAL=1 ;;
+    --refresh) REFRESH=1 ;;
+    --shims-only) SHIMS_ONLY=1 ;;
+    --offline) OFFLINE=1 ;;
+    --check-update) CHECK_UPDATE=1 ;;
     --force-download) FORCE_DOWNLOAD=1 ;;
     -h|--help) sed -n '/^#  Usage:/,/^#  Isolation/p' "$0" | sed 's/^#//'; exit 0 ;;
     *) echo "unknown flag: $arg (see ./install.sh --help)" >&2; exit 2 ;;
   esac
 done
-
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$ROOT"
 
 ok()  { printf '\033[92m[OK]\033[0m %s\n' "$1"; }
 inf() { printf '\033[2m[--]\033[0m %s\n' "$1"; }
@@ -72,6 +109,116 @@ apt_install() {
   ok "apt installed: $*"
 }
 
+# ---------------------------------------------------------------- global shims
+# Makes `proxychains4 -f runtime/proxychains/task1-eu.conf ...`, `px`, `sx`
+# and `proxbox` work from ANY directory on this server.
+ensure_path_block() {
+  local file="$1"
+  [ -f "$file" ] || touch "$file" 2>/dev/null || return 0
+  if ! grep -q '# >>> proxbox shims >>>' "$file" 2>/dev/null; then
+    {
+      echo ''
+      echo '# >>> proxbox shims >>>'
+      echo 'case ":$PATH:" in'
+      echo '  *":$HOME/.local/bin:"*) ;;'
+      echo '  *) export PATH="$HOME/.local/bin:$PATH" ;;'
+      echo 'esac'
+      echo '# <<< proxbox shims <<<'
+    } >> "$file"
+    ok "added ~/.local/bin to PATH in $file"
+  fi
+}
+
+install_global_shims() {
+  if [ "${NO_GLOBAL:-0}" -eq 1 ]; then
+    inf "--no-global given — skipping global commands (proxychains4/px/sx/proxbox)"
+    return 0
+  fi
+
+  # When the installer runs via `sudo ./install.sh`, $HOME is root's home but
+  # the compatibility symlinks belong to the invoking user.
+  local home_dir="$HOME"
+  if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
+    home_dir="$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6)"
+    [ -n "$home_dir" ] || home_dir="$HOME"
+  fi
+
+  local bindir
+  if [ "$(id -u)" -eq 0 ]; then
+    bindir="/usr/local/bin"
+  elif [ -n "$SUDO" ] && { [ -t 0 ] || $SUDO -n true >/dev/null 2>&1; }; then
+    # interactive sudo (password prompt) or passwordless sudo
+    bindir="/usr/local/bin"
+  else
+    # no usable sudo (e.g. non-interactive run) -> per-user install
+    bindir="$HOME/.local/bin"
+  fi
+  local bsudo=""
+  [ "$bindir" = "/usr/local/bin" ] && bsudo="$SUDO"
+  $bsudo mkdir -p "$bindir" 2>/dev/null || mkdir -p "$bindir" 2>/dev/null \
+    || { warn "cannot create $bindir — global commands skipped"; return 0; }
+
+  # name:source-file (source is relative to the project root)
+  local pair name src target
+  for pair in \
+      "proxychains4:proxychains4" \
+      "px:px" \
+      "sx:sx" \
+      "proxbox:proxbox-cli" \
+      "proxbox-update:update.sh" \
+      "opx:opx.sh"; do
+    name="${pair%%:*}"
+    src="${pair#*:}"
+    [ -f "$ROOT/$src" ] || continue
+    target="$bindir/$name"
+    # never silently destroy a real binary that already lives here
+    if [ -e "$target" ] && [ ! -L "$target" ]; then
+      $bsudo mv -f "$target" "$target.proxbox-backup" 2>/dev/null \
+        && warn "backed up existing $target to $target.proxbox-backup" \
+        || { warn "cannot replace $target — global command '$name' skipped"; continue; }
+    fi
+    if $bsudo ln -sf "$ROOT/$src" "$target" 2>/dev/null; then
+      :
+    else
+      warn "could not link $target (permission?)"
+    fi
+  done
+  ok "global commands installed in $bindir: proxychains4 px sx proxbox proxbox-update opx"
+
+  # Compatibility aliases requested by users: ~/proxbox and ~/proxybox.
+  local link
+  for name in proxbox proxybox; do
+    link="$home_dir/$name"
+    if [ "$(readlink -f "$ROOT" 2>/dev/null)" != "$(readlink -f "$link" 2>/dev/null || echo "$link")" ] \
+       && [ ! -e "$link" ] && [ ! -L "$link" ]; then
+      if ln -s "$ROOT" "$link" 2>/dev/null; then
+        ok "created compatibility symlink: $link -> $ROOT"
+      fi
+    fi
+  done
+
+  # No system-wide PATH change was possible -> make ~/.local/bin visible to
+  # new login/interactive shells. This is the only file outside the project
+  # touched by the shims, and uninstall.sh removes the marked block again.
+  if [ "$bindir" = "$HOME/.local/bin" ]; then
+    ensure_path_block "$home_dir/.profile"
+    ensure_path_block "$home_dir/.bashrc"
+    [ -f "$home_dir/.zshrc" ] && ensure_path_block "$home_dir/.zshrc"
+    case ":$PATH:" in
+      *":$HOME/.local/bin:"*) ;;
+      *) warn "open a new shell (or: export PATH=\"\$HOME/.local/bin:\$PATH\") so 'proxychains4' resolves to ProxBox" ;;
+    esac
+  fi
+}
+
+if [ "$SHIMS_ONLY" -eq 1 ]; then
+  install_global_shims
+  exit 0
+fi
+if [ "$CHECK_UPDATE" -eq 1 ]; then
+  exec "$ROOT/update.sh" --check
+fi
+
 # ---------------------------------------------------------------- 0. checks
 [ "$(uname -s)" = "Linux" ] || die "this installer targets Linux (Ubuntu/Debian)"
 ARCH="$(uname -m)"
@@ -83,6 +230,9 @@ esac
 command -v python3 >/dev/null 2>&1 || die "python3 not found — install it first: apt install python3"
 command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || die "curl or wget required"
 inf "host: $(uname -s) $ARCH | python3: $(python3 --version 2>&1 | awk '{print $2}')"
+if [ "$OFFLINE" -eq 1 ]; then
+  warn "offline mode: no downloads / apt / pip network; seeds/providers/ and ./venv are used"
+fi
 
 fetch() { # fetch <url> <outfile>
   if command -v curl >/dev/null 2>&1; then curl -fsSL -m 180 -o "$2" "$1"; else wget -qO "$2" "$1"; fi
@@ -112,6 +262,9 @@ if [ -x "$BIN" ] && [ "$FORCE_DOWNLOAD" -eq 0 ]; then
 fi
 
 if [ "$BIN_OK" -ne 1 ]; then
+  if [ "$OFFLINE" -eq 1 ]; then
+    die "bundled mihomo binary is missing/unusable and --offline forbids downloading it — copy bin/mihomo manually"
+  fi
   inf "downloading latest mihomo for $MARCH ..."
   VER="$(curl -fsSL -m 30 https://api.github.com/repos/MetaCubeX/mihomo/releases/latest 2>/dev/null \
         | grep -m1 -oP '"tag_name":\s*"\K[^"]+' || true)"
@@ -128,35 +281,57 @@ if [ "$BIN_OK" -ne 1 ]; then
 fi
 
 # ---------------------------------------------------------------- 2. isolated venv
-if ! python3 -m venv --help >/dev/null 2>&1; then
-  inf "python3-venv missing — installing via apt"
-  apt_install python3-venv python3-pip || die "python3-venv is required (sudo apt install python3-venv)"
+if [ "$OFFLINE" -eq 1 ]; then
+  if [ -x "$ROOT/venv/bin/python" ] && "$ROOT/venv/bin/python" -c 'import yaml' >/dev/null 2>&1; then
+    ok "offline: using existing ./venv (python + PyYAML already installed)"
+  else
+    die "offline install needs a prepared ./venv with PyYAML — create it once online, or run without --offline"
+  fi
+else
+  if ! python3 -m venv --help >/dev/null 2>&1; then
+    inf "python3-venv missing — installing via apt"
+    apt_install python3-venv python3-pip || die "python3-venv is required (sudo apt install python3-venv)"
+  fi
+  if [ ! -x "$ROOT/venv/bin/python" ]; then
+    inf "creating isolated virtual environment at ./venv"
+    python3 -m venv "$ROOT/venv" || die "venv creation failed (is python3-venv installed?)"
+  fi
+  inf "installing python dependencies inside ./venv (isolated, no system site-packages)"
+  "$ROOT/venv/bin/pip" install --upgrade pip -q >/dev/null 2>&1 || true
+  "$ROOT/venv/bin/pip" install -q -r "$ROOT/requirements.txt" \
+    || die "pip install failed — check internet access and requirements.txt"
+  ok "venv ready: ./venv (python $($ROOT/venv/bin/python --version 2>&1 | awk '{print $2}'))"
 fi
-if [ ! -x "$ROOT/venv/bin/python" ]; then
-  inf "creating isolated virtual environment at ./venv"
-  python3 -m venv "$ROOT/venv" || die "venv creation failed (is python3-venv installed?)"
-fi
-inf "installing python dependencies inside ./venv (isolated, no system site-packages)"
-"$ROOT/venv/bin/pip" install --upgrade pip -q >/dev/null 2>&1 || true
-"$ROOT/venv/bin/pip" install -q -r "$ROOT/requirements.txt" \
-  || die "pip install failed — check internet access and requirements.txt"
-ok "venv ready: ./venv (python $($ROOT/venv/bin/python --version 2>&1 | awk '{print $2}'))"
 
 # ---------------------------------------------------------------- 3. proxychains4
 if ! command -v proxychains4 >/dev/null 2>&1; then
-  inf "proxychains4 not found — installing via apt"
-  apt_install proxychains4 || warn "proxychains4 missing; 'proxbox-cli run' needs it (apt install proxychains4)"
+  if [ "$OFFLINE" -eq 1 ]; then
+    warn "proxychains4 missing and --offline forbids apt; install it once online (apt install proxychains4)"
+  else
+    inf "proxychains4 not found — installing via apt"
+    apt_install proxychains4 || warn "proxychains4 missing; 'proxbox-cli run' needs it (apt install proxychains4)"
+  fi
 else
   ok "proxychains4 found: $(command -v proxychains4)"
 fi
 
 # ---------------------------------------------------------------- 4. generate configs
-inf "generating runtime configuration from settings.yaml"
-"$ROOT/proxbox-cli" setup || die "config generation failed"
+if [ "$OFFLINE" -eq 1 ]; then
+  inf "offline: generating runtime configuration from cached/seed providers"
+  "$ROOT/proxbox-cli" setup --offline || die "offline config generation failed (are seeds/providers/*.yaml present?)"
+else
+  inf "generating runtime configuration from settings.yaml"
+  "$ROOT/proxbox-cli" setup || die "config generation failed"
+fi
 ok "runtime/config.yaml + runtime/proxychains/<task>.conf generated"
 
+# ---------------------------------------------------------------- 4c. global commands
+install_global_shims
+
 # ---------------------------------------------------------------- 4b. auto-update
-if [ "$NO_AUTOUPDATE" -eq 1 ]; then
+if [ "$OFFLINE" -eq 1 ]; then
+  inf "--offline given — skipping the automatic refresh cron job"
+elif [ "$NO_AUTOUPDATE" -eq 1 ]; then
   inf "--no-autoupdate given — skipping automatic refresh cron job"
 elif command -v crontab >/dev/null 2>&1; then
   "$ROOT/proxbox-cli" autoupdate --install || warn "could not install autoupdate cron job"
@@ -169,7 +344,7 @@ if [ "$NO_SYSTEMD" -eq 1 ]; then
   inf "--no-systemd given — skipping systemd unit"
 elif [ -n "$SUDO" ] || [ "$(id -u)" -eq 0 ]; then
   if command -v systemctl >/dev/null 2>&1; then
-    SVC_USER="${SUDO_USER:-root}"
+    SVC_USER="${SUDO_USER:-$(id -un)}"
     sed -e "s|\${SERVICE_USER}|$SVC_USER|g" \
         -e "s|\${PROJECT_DIR}|$ROOT|g" \
         -e "s|\${MIHOMO_BIN}|$ROOT/bin/mihomo|g" \
@@ -205,38 +380,79 @@ if [ "$NO_START" -eq 0 ]; then
 fi
 
 # ---------------------------------------------------------------- summary
-cat <<'SUMMARY'
+if [ "$REFRESH" -eq 1 ]; then
+  TITLE_FA="بروزرسانی کامل شد — Update / refresh complete"
+else
+  TITLE_FA="نصب کامل شد — Installation complete"
+fi
+cat <<SUMMARY
 
 ======================================================================
-  نصب کامل شد — Installation complete (ProxBox v1.0.2)
+  ${TITLE_FA} (ProxBox v1.1.0)
 ======================================================================
-  نمونه استفاده با proxychains4  |  proxychains4 usage examples:
+  استفاده از هر جای سرور | works from ANY directory (global commands):
 
     proxychains4 -f runtime/proxychains/task1-eu.conf curl https://api.ipify.org
-    proxychains4 -f runtime/proxychains/task2-fastest.conf git clone https://github.com/x/y
+    proxychains4 -f task1-eu.conf curl https://api.ipify.org
+    proxychains4 --task task1-eu curl https://api.ipify.org
+    ~/proxybox/proxychains4 -f runtime/proxychains/task1-eu.conf curl ...
+    proxychains4 --help-tasks
+
+  میان‌برهای آماده | generated shortcuts (25 configs: tasks 1081-1097, protocols 1101-1108):
+
+    px 1 curl https://api.ipify.org         # proxychains4, task 1
+    sx 2 curl https://api.ipify.org         # SOCKS5 env,     task 2
+    px 13 ...                               # rotating IPs (load-balance)
+    source ./aliases.sh && px1 curl ...     # shell functions
+    px -l                                   # tasks + current node + ms
     ./proxbox-cli run task3-manual -- curl https://api.ipify.org
 
-  میان‌برهای آماده | generated shortcuts (15 tasks, ports 1081-1095 / socks 2081-2095):
+  پروتکل‌های رایگان + لایه‌ها | free protocols + optional layers:
+    ./proxbox-cli protocols          # vless/reality/vmess/trojan/ss/hysteria2/... + ms
+    ./proxbox-cli protocols --test   # تازه‌سازی سلامت و رتبه‌بندی با ms
+    ./proxbox-cli layers             # Tor/WARP/DNS/V2Ray: وضعیت پورت و ms
+    ./proxbox-cli warp --setup       # پروفایل رایگان WARP (WireGuard)
+    ./proxbox-cli selftest           # تست کامل منابع/پروتکل‌ها/لایه‌ها/کانفیگ‌ها
+    ./proxbox-cli configs            # همه کانفیگ‌ها + نود فعلی + ms
+    #Tor: sudo apt install tor  |  V2Ray/DNS: SOCKS محلی روی پورت تنظیم‌شده
+    #زنجیره‌کردن همه‌ی کانفیگ‌ها از یک لایه: chain_layers: [tor] در settings.yaml
 
-    ./px 1 curl https://api.ipify.org       # proxychains4, task 1
-    ./sx 2 curl https://api.ipify.org       # SOCKS5 env,     task 2
-    ./px 13 ...                             # rotating IPs (load-balance)
-    source ./aliases.sh && px1 curl ...     # shell functions + PATH
-    ./px -l                                 # list tasks/ports
+  نصب آفلاین | offline install (no internet):
+    ./install.sh --offline           # seeds/providers/ + ./venv
+    ./proxbox-cli setup --offline    # بازسازی کانفیگ‌ها فقط از کش/seed
+    ./proxbox-cli seed --export --limit 80   # ذخیره‌ی کش فعلی در seeds/
+    ./proxbox-cli seed --restore     # بازگرداندن seed به runtime/providers/
+
+  کانفیگ‌ها + سرعت ms | configs + latency:
+    ./proxbox-cli configs            # همه کانفیگ‌ها + نود فعلی + ms
+    ./proxbox-cli configs --refresh  # تست مجدد و نمایش ms تازه
+    ./proxbox-cli status             # پورت‌ها + نود + ms
+    ./proxbox-cli list               # گروه‌ها + نود + ms
+    ./proxbox-cli sources            # منابع + سریع‌ترین نود هر منبع + ms
+    ./proxbox-cli test               # IP خروجی + زمان رفت‌وبرگشت (ms)
+    ./proxbox-cli fastest            # رتبه‌بندی کامل، کمترین ms اول
+    px -l   |   sx -l                # جدول از runtime/configs.tsv
 
   مدیریت | management:
     ./proxbox-cli status | list | test | doctor | update | sources
     ./proxbox-cli list -v            # دیدن همه نودها
-    ./proxbox-cli fastest            # سریع‌ترین سرورها + ms و انتخاب تعاملی
     ./proxbox-cli fastest --best-all # سریع‌ترین نود برای همه‌ی کانفیگ‌های select
     ./proxbox-cli maintain           # جایگزینی خودکار سرورهای مرده/کند
-    ./proxbox-cli pick                # انتخاب خودکار سریع‌ترین نود زنده
+    ./proxbox-cli pick               # انتخاب خودکار سریع‌ترین نود زنده
     ./proxbox-cli switch task3-manual "NODE-NAME"
+
+  بروزرسانی بعدی | update ProxBox later (settings.yaml preserved):
+    ./update.sh                      # git pull + reinstall + restart
+    ./update.sh --check              # فقط گزارش (exit 2 = update available)
+    ./install.sh --update            # همان بروزرسانی از داخل نصب‌کننده
+    ./install.sh --refresh           # بازسازی همین نسخه (بدون git pull)
+    ./proxbox-cli upgrade --check    # بررسی نسخه
+    proxbox upgrade                  # global shim
 
   مستندات | docs:
     README.fa.md   (فارسی — کامل)
     README.en.md   (English)
-    docs/TUTORIAL.fa.md   (آموزش صفر تا صد)
-    docs/TUTORIAL.en.md   (zero-to-hundred tutorial)
+    docs/PROJECT.fa.md  /  docs/PROJECT.en.md      (مرجع کامل)
+    docs/TUTORIAL.fa.md  /  docs/TUTORIAL.en.md    (آموزش صفر تا صد)
 ======================================================================
 SUMMARY

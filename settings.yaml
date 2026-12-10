@@ -6,39 +6,103 @@
 #
 #  This file is the ONLY file you normally edit. Everything else under
 #  runtime/ is generated automatically from it.
+#
+#  چند منبع رایگان + چند پروتکل + لایه‌های Tor/WARP/DNS/V2Ray
+#  همه‌ی گره‌ها رایگان‌اند؛ ms هر گره/کانفیگ با `configs` و `fastest` دیده می‌شود.
 # =====================================================================
 
 subscription:
-  # --- Subscription source (Shadowmere) | منبع اشتراک ---
-  # Base64 subscription of free/public Shadowsocks nodes.
+  # Default single-source block (used only when `subscriptions:` is empty).
+  # The active configuration below uses the multi-source list instead.
   url: "https://shadowmere.xyz/api/b64sub/"
-  # Mirror fallback (used by `doctor`/`list-sources` when the main URL fails)
   mirror_url: "https://old.shadowmere.akiel.dev/api/b64sub"
-  # IMPORTANT: Shadowmere sits behind Cloudflare — a browser-like
-  # User-Agent is REQUIRED or the download returns HTTP 403.
   user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-  # ⭐ AUTO-UPDATE: mihomo re-downloads this source every N seconds by itself.
-  # Other sources (if you add `subscriptions:` below) each have their own value.
-  interval_seconds: 1800           # 1800 = every 30 minutes
-  # Regex of node names to DROP (example: Iran nodes). Set to "" to keep all.
+  interval_seconds: 1800
   exclude_filter: "(?i)iran|tehran"
+  protocols: [ss, vmess, vless, trojan, hysteria2, tuic, anytls]
+  max_nodes: 200
 
 # ---------------------------------------------------------------------
-#  OPTIONAL: several sources at once (more nodes = more exit IPs).
-#  Each entry becomes its own mihomo proxy-provider and all of them feed
-#  every task group. When this list is present it REPLACES `subscription:`
-#  above (but `subscription:` still supplies the default UA/mirror).
-#  Uncomment and add as many SS/base64/clash subscriptions as you like:
+#  FREE SOURCES | منابع رایگان
+#  Each entry becomes its own provider file and also feeds the per-protocol
+#  providers (proto-ss, proto-vless, proto-reality, ...).
+#  `mirror_url` points at jsDelivr, which is usually reachable from Iran
+#  when raw.githubusercontent.com is blocked.
+#  `protocols` limits which link types are kept from that source.
+#  `max_nodes` caps the source after balancing across protocols.
 # ---------------------------------------------------------------------
-# subscriptions:
-#   - name: shadowmere
-#     url: "https://shadowmere.xyz/api/b64sub"
-#     interval_seconds: 1800
-#     exclude_filter: "(?i)iran|tehran"
-#   - name: my-second-source
-#     url: "https://example.com/api/b64sub"     # base64 ss:// list or clash yaml
-#     interval_seconds: 3600
-#     exclude_filter: ""
+subscriptions:
+  - name: shadowmere
+    url: "https://shadowmere.xyz/api/b64sub/"
+    mirror_url: "https://old.shadowmere.akiel.dev/api/b64sub"
+    interval_seconds: 1800
+    exclude_filter: "(?i)iran|tehran"
+    protocols: [ss]
+    max_nodes: 120
+
+  - name: aiboboxx
+    url: "https://raw.githubusercontent.com/aiboboxx/v2rayfree/main/sub"
+    mirror_url: "https://cdn.jsdelivr.net/gh/aiboboxx/v2rayfree@main/sub"
+    interval_seconds: 1800
+    exclude_filter: "(?i)iran|tehran"
+    protocols: [vless, trojan, hysteria2, ss]
+    max_nodes: 100
+
+  - name: ripaojiedian
+    url: "https://raw.githubusercontent.com/ripaojiedian/freenode/main/sub"
+    mirror_url: "https://cdn.jsdelivr.net/gh/ripaojiedian/freenode@main/sub"
+    interval_seconds: 1800
+    exclude_filter: ""
+    protocols: [vless, anytls, trojan]
+    max_nodes: 80
+
+  - name: peasoft
+    url: "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt"
+    mirror_url: "https://cdn.jsdelivr.net/gh/peasoft/NoMoreWalls@master/list.txt"
+    interval_seconds: 1800
+    exclude_filter: "(?i)iran|tehran"
+    protocols: [vless, vmess, trojan, hysteria2, anytls, ss]
+    max_nodes: 200
+
+  - name: anaer
+    url: "https://raw.githubusercontent.com/anaer/Sub/main/clash.yaml"
+    mirror_url: "https://cdn.jsdelivr.net/gh/anaer/Sub@main/clash.yaml"
+    interval_seconds: 1800
+    exclude_filter: "(?i)iran|tehran"
+    protocols: [vless, vmess, trojan, ss]
+    max_nodes: 200
+
+  - name: chengaopan
+    url: "https://raw.githubusercontent.com/chengaopan/AutoMergePublicNodes/master/list.yml"
+    mirror_url: "https://cdn.jsdelivr.net/gh/chengaopan/AutoMergePublicNodes@master/list.yml"
+    interval_seconds: 1800
+    exclude_filter: "(?i)iran|tehran"
+    protocols: [ss, vmess, trojan]
+    max_nodes: 100
+
+  - name: aliilapro
+    url: "https://raw.githubusercontent.com/ALIILAPRO/v2rayNG-Config/main/sub.txt"
+    mirror_url: "https://cdn.jsdelivr.net/gh/ALIILAPRO/v2rayNG-Config@main/sub.txt"
+    interval_seconds: 3600
+    exclude_filter: "(?i)iran|tehran"
+    protocols: [vless, vmess]
+    max_nodes: 150
+
+  - name: ermaozi
+    url: "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/v2ray.txt"
+    mirror_url: "https://cdn.jsdelivr.net/gh/ermaozi/get_subscribe@main/subscribe/v2ray.txt"
+    interval_seconds: 3600
+    exclude_filter: "(?i)iran|tehran"
+    protocols: [vmess, vless, ss]
+    max_nodes: 150
+
+  - name: freefq
+    url: "https://raw.githubusercontent.com/freefq/free/master/v2"
+    mirror_url: "https://cdn.jsdelivr.net/gh/freefq/free@master/v2"
+    interval_seconds: 3600
+    exclude_filter: "(?i)iran|tehran"
+    protocols: [vmess, ss]
+    max_nodes: 50
 
 general:
   # Bind all local proxy ports to loopback only (secure).
@@ -55,9 +119,6 @@ general:
 
 # ---------------------------------------------------------------------
 #  FASTEST-SERVER POLICY — سریع‌ترین سرورها (کمترین ms) همیشه انتخاب شوند
-#  Every task group prefers the ALIVE server with the lowest delay.
-#  `./proxbox-cli fastest` shows the ranking interactively; `maintain`
-#  (installed in cron by `autoupdate --install`) replaces dead/slow nodes.
 # ---------------------------------------------------------------------
 fastest:
   enabled: true                    # enforce the fastest-server policy
@@ -71,27 +132,107 @@ fastest:
   watchdog_minutes: 2              # cron: check/replace dead nodes every 2 min
 
 # ---------------------------------------------------------------------
-#  TASKS — هر وظیفه = یک پورت mixed (SOCKS5+HTTP) + یک پورت SOCKS5 + یک گروه نود
-#  Every task creates:
-#    * a mixed (SOCKS5+HTTP) listener on 127.0.0.1:<port>
-#    * a SOCKS5-only listener on 127.0.0.1:<socks_port>   → used by ./sx
-#    * a proxy group the listeners always route through
-#    * a ready-to-use proxychains config: runtime/proxychains/<name>.conf
-#    * aliases: pxN (proxychains) and sxN (SOCKS env) inside ./bin/aliases
+#  PROTOCOLS — پروتکل‌های رایگان (هر کدام یک کانفیگ مستقل + provider جدا)
+#  reality از گره‌های VLESS دارای XTLS-Reality ساخته می‌شود.
+#  standalone = کانفیگ‌های مستقل با پورت مخصوص خودشان.
+# ---------------------------------------------------------------------
+protocols:
+  enabled: [ss, vmess, vless, trojan, hysteria2, tuic, anytls]
+  max_per_provider: 400
+  standalone:
+    - {name: proto-reality,    protocol: reality,    port: 1101, socks_port: 2101, strategy: url-test}
+    - {name: proto-vless,      protocol: vless,      port: 1102, socks_port: 2102, strategy: url-test}
+    - {name: proto-hysteria2,  protocol: hysteria2,  port: 1103, socks_port: 2103, strategy: url-test}
+    - {name: proto-vmess,      protocol: vmess,      port: 1104, socks_port: 2104, strategy: url-test}
+    - {name: proto-trojan,     protocol: trojan,     port: 1105, socks_port: 2105, strategy: url-test}
+    - {name: proto-ss,         protocol: ss,         port: 1106, socks_port: 2106, strategy: url-test}
+    - {name: proto-anytls,     protocol: anytls,     port: 1107, socks_port: 2107, strategy: url-test}
+    - {name: proto-tuic,       protocol: tuic,       port: 1108, socks_port: 2108, strategy: url-test}
+
+# ---------------------------------------------------------------------
+#  LAYERS — لایه‌های انتقال خارجی (اختیاری، رایگان)
+#  enabled: auto  = اگر سرویس محلی روی آن پورت روشن باشد خودکار فعال می‌شود.
+#  هر لایه یک کانفیگ مستقل layer-<name> دارد و می‌تواند به همه‌ی کانفیگ‌ها
+#  زنجیر شود (chain_layers) یا فقط به یک کانفیگ (tasks[].chain).
 #
+#  Tor      : sudo apt install tor            (127.0.0.1:9050)
+#  WARP     : ./proxbox-cli warp --setup      (WireGuard) یا warp-plus روی :40000
+#  DNS tun  : dnstt-client / slipstream SOCKS روی 127.0.0.1:7300
+#  V2Ray    : xray/v2ray inbound socks روی 127.0.0.1:10808
+# ---------------------------------------------------------------------
+layers:
+  tor:
+    enabled: auto                  # true | false | auto
+    kind: socks5
+    server: 127.0.0.1
+    port: 9050
+    listen_port: 1151
+    socks_port: 2151
+    port_offset: 100               # combined configs: task.port + 100
+    udp: false
+    start_command: ""              # e.g. "tor" or "systemctl --user start tor"
+    stop_command: ""
+  warp:
+    enabled: auto
+    kind: socks5                   # socks5 (warp-plus) | wireguard (wgcf)
+    server: 127.0.0.1
+    port: 40000
+    listen_port: 1152
+    socks_port: 2152
+    port_offset: 200
+    udp: true
+    wg_profile: "runtime/warp/wgcf-profile.conf"
+    start_command: ""
+    stop_command: ""
+  dnstunnel:
+    enabled: auto
+    kind: socks5
+    server: 127.0.0.1
+    port: 7300
+    listen_port: 1153
+    socks_port: 2153
+    port_offset: 300
+    udp: false
+    start_command: ""              # e.g. "dnstt-client -udp ... -socks 127.0.0.1:7300"
+    stop_command: ""
+  v2ray:
+    enabled: auto
+    kind: socks5
+    server: 127.0.0.1
+    port: 10808
+    listen_port: 1154
+    socks_port: 2154
+    port_offset: 400
+    udp: true
+    start_command: ""              # e.g. "xray run -c runtime/v2ray/config.json"
+    stop_command: ""
+
+# Chain every config through these layers (task.port + layer.port_offset).
+# The defaults below apply a layer automatically as soon as its local service
+# is available (layers.*.enabled: auto + open port). Layers that are not
+# installed are skipped, so the project still starts with zero extra configs.
+# Example: with Tor running you also get task1-eu-via-tor, proto-reality-via-tor ...
+# Per-task override: add   chain: [tor]   to that task.
+chain_layers: [tor, warp, dnstunnel, v2ray]
+
+# ---------------------------------------------------------------------
+#  TASKS — هر وظیفه = یک پورت mixed (SOCKS5+HTTP) + یک پورت SOCKS5 + یک گروه نود
 #  strategy:
 #    url-test     → automatically pick the fastest ALIVE node (filter applied)
 #    select       → you pick the node manually (./proxbox-cli switch ...)
 #    fallback     → first alive node in order
 #    load-balance → rotate across nodes (round-robin) = many exit IPs
+#  Optional per task:
+#    protocol: reality | vless | hysteria2 | ...   (use only that provider)
+#    providers: [shadowmere, proto-vless]          (explicit provider list)
+#    chain: [tor]                                  (combined config for this task)
 # ---------------------------------------------------------------------
 tasks:
-  # ---- core tasks (kept from v1) ----
   - name: task1-eu
     port: 1081
     socks_port: 2081
     strategy: url-test
-    filter: "(?i)germany|frankfurt|berlin|netherlands|amsterdam|france|paris|austria|vienna|sweden|stockholm|finland|helsinki|poland|warsaw|switzerland|zurich|uk|london"
+    filter: "(?i)germany|frankfurt|berlin|netherlands|amsterdam|france|paris|austria|vienna|sweden|stockholm|finland|helsinki|poland|warsaw|switzerland|zurich|uk|london|🇩🇪|🇳🇱|🇫🇷|🇦🇹|🇸🇪|🇫🇮|🇵🇱|🇨🇭|🇬🇧"
 
   - name: task2-fastest
     port: 1082
@@ -105,62 +246,60 @@ tasks:
     strategy: select
     filter: ""
 
-  # ---- more regions = more different exit IPs ----
   - name: task4-us
     port: 1084
     socks_port: 2084
     strategy: url-test
-    filter: "(?i)united states|usa|atlanta|reston|miami|chicago|los angeles|new york|santa clara|washington|phoenix|ashburn|clifton"
+    filter: "(?i)united states|usa|atlanta|reston|miami|chicago|los angeles|new york|santa clara|washington|phoenix|ashburn|clifton|🇺🇸"
 
   - name: task5-japan
     port: 1085
     socks_port: 2085
     strategy: url-test
-    filter: "(?i)japan|tokyo|osaka|inzai"
+    filter: "(?i)japan|tokyo|osaka|inzai|🇯🇵"
 
   - name: task6-singapore
     port: 1086
     socks_port: 2086
     strategy: url-test
-    filter: "(?i)singapore"
+    filter: "(?i)singapore|🇸🇬"
 
   - name: task7-uk
     port: 1087
     socks_port: 2087
     strategy: url-test
-    filter: "(?i)united kingdom|london|manchester"
+    filter: "(?i)united kingdom|london|manchester|🇬🇧"
 
   - name: task8-germany
     port: 1088
     socks_port: 2088
     strategy: url-test
-    filter: "(?i)germany|frankfurt|berlin|falkenstein"
+    filter: "(?i)germany|frankfurt|berlin|falkenstein|🇩🇪"
 
   - name: task9-netherlands
     port: 1089
     socks_port: 2089
     strategy: url-test
-    filter: "(?i)netherlands|amsterdam"
+    filter: "(?i)netherlands|amsterdam|🇳🇱"
 
   - name: task10-canada
     port: 1090
     socks_port: 2090
     strategy: url-test
-    filter: "(?i)canada|toronto|montreal|beauharnois|quebec|qc"
+    filter: "(?i)canada|toronto|montreal|beauharnois|quebec|qc|🇨🇦"
 
   - name: task11-turkey
     port: 1091
     socks_port: 2091
     strategy: url-test
-    filter: "(?i)türkiye|turkiye|turkey|istanbul"
+    filter: "(?i)türkiye|turkiye|turkey|istanbul|🇹🇷"
 
   - name: task12-asia
     port: 1092
     socks_port: 2092
     strategy: url-test
-    filter: "(?i)japan|singapore|hong kong|korea|india|philippines|tokyo|osaka"
+    filter: "(?i)japan|singapore|hong kong|korea|india|philippines|tokyo|osaka|🇯🇵|🇸🇬|🇭🇰|🇰🇷|🇮🇳"
 
-  # ---- rotating IPs: each new connection may exit from a different node ----
   - name: task13-rotate
     port: 1093
     socks_port: 2093
@@ -168,28 +307,35 @@ tasks:
     lb_strategy: round-robin
     filter: ""
 
-  # ---- manual pickers per region (switch node whenever you want) ----
   - name: task14-eu-manual
     port: 1094
     socks_port: 2094
     strategy: select
-    filter: "(?i)germany|frankfurt|berlin|netherlands|amsterdam|france|paris|austria|vienna|sweden|stockholm|finland|helsinki|poland|warsaw|switzerland|zurich|uk|london"
+    filter: "(?i)germany|frankfurt|berlin|netherlands|amsterdam|france|paris|austria|vienna|sweden|stockholm|finland|helsinki|poland|warsaw|switzerland|zurich|uk|london|🇩🇪|🇳🇱|🇫🇷|🇬🇧"
 
   - name: task15-us-manual
     port: 1095
     socks_port: 2095
     strategy: select
-    filter: "(?i)united states|usa|atlanta|reston|miami|chicago|los angeles|new york|santa clara|washington|phoenix|ashburn|clifton"
+    filter: "(?i)united states|usa|atlanta|reston|miami|chicago|los angeles|new york|santa clara|washington|phoenix|ashburn|clifton|🇺🇸"
+
+  # Reality-only config (DPI-resistant protocol; also proto-reality on 1101).
+  - name: task16-reality
+    port: 1096
+    socks_port: 2096
+    strategy: url-test
+    protocol: reality
+
+  # Hysteria2-only config (UDP/QUIC; blocked on some networks, fast on others).
+  - name: task17-hysteria2
+    port: 1097
+    socks_port: 2097
+    strategy: url-test
+    protocol: hysteria2
 
 # ---------------------------------------------------------------------
 #  OPTIONAL: your OWN Shadowsocks servers (dedicated / private).
-#  They are added to every task group, so after setup+restart you can:
-#      ./proxbox-cli list -v
-#      ./proxbox-cli switch task3-manual my-ss-server
-#  Notes:
-#    * the free Shadowmere nodes are ALREADY Shadowsocks — mihomo acts as
-#      the local ss-client, so this section is only for servers YOU own.
-#    * cipher: chacha20-ietf-poly1305 or aes-256-gcm (recommended)
+#  They are added to every direct task group.
 # ---------------------------------------------------------------------
 shadowsocks: []
 #  - name: my-ss-server
@@ -197,15 +343,6 @@ shadowsocks: []
 #    port: 8388
 #    cipher: chacha20-ietf-poly1305
 #    password: "STRONG-PASSWORD"
-#    udp: true
 
-# Full mihomo proxy dicts also work (any protocol mihomo supports: ss, vmess,
-# vless, trojan, hysteria2, ...). Example:
+# Full mihomo proxy dicts also work (ss, vmess, vless, trojan, hysteria2, ...).
 static_proxies: []
-#  - name: my-vless
-#    type: vless
-#    server: 5.6.7.8
-#    port: 443
-#    uuid: "00000000-0000-0000-0000-000000000000"
-#    tls: true
-#    servername: example.com
