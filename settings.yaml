@@ -19,7 +19,8 @@ subscription:
   user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
   interval_seconds: 1800
   exclude_filter: "(?i)iran|tehran"
-  protocols: [ss, vmess, vless, trojan, hysteria2, tuic, anytls]
+  protocols: [ss, vmess, vless, trojan, hysteria2, tuic, anytls, socks5, http, privoxy, burp, quic, pac]
+  default_protocol: http
   max_nodes: 200
 
 # ---------------------------------------------------------------------
@@ -104,6 +105,87 @@ subscriptions:
     protocols: [vmess, ss]
     max_nodes: 50
 
+  # ---- free privoxy / burp / HTTP / SOCKS / PAC / plain lists -------------
+  # The proxifly list contains explicit http://, socks4://, socks5:// and
+  # protocol-labelled entries.  TheSpeedX/ProxyScrape publish plain host:port
+  # lists; `default_protocol` decides which protocol label they receive.
+  - name: proxifly
+    url: "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt"
+    mirror_url: "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/all/data.txt"
+    interval_seconds: 1800
+    exclude_filter: "(?i)iran|tehran"
+    protocols: [http, socks5, privoxy, burp, quic, pac]
+    max_nodes: 160
+
+  - name: thespeedx-http
+    url: "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt"
+    mirror_url: "https://cdn.jsdelivr.net/gh/TheSpeedX/PROXY-List@master/http.txt"
+    interval_seconds: 1800
+    exclude_filter: ""
+    protocols: [http, privoxy, burp]
+    default_protocol: http
+    max_nodes: 120
+
+  - name: monosans-http
+    url: "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt"
+    mirror_url: "https://cdn.jsdelivr.net/gh/monosans/proxy-list@main/proxies/http.txt"
+    interval_seconds: 1800
+    exclude_filter: ""
+    protocols: [http, privoxy, burp]
+    default_protocol: http
+    max_nodes: 100
+
+  - name: proxyscrape-http
+    url: "https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&protocol=http&proxy_format=ipport&format=text&timeout=10000"
+    interval_seconds: 1800
+    exclude_filter: ""
+    protocols: [http, privoxy, burp]
+    default_protocol: http
+    max_nodes: 80
+
+  - name: proxyscrape-socks5
+    url: "https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&protocol=socks5&proxy_format=ipport&format=text&timeout=10000"
+    interval_seconds: 1800
+    exclude_filter: ""
+    protocols: [socks5]
+    default_protocol: socks5
+    max_nodes: 80
+
+  # Privoxy listeners default to TCP/8118.  hproxy publishes a mixed plain
+  # host:port list, so `ports` keeps only the Privoxy-compatible entries and
+  # `default_protocol` labels them privoxy (HTTP wire format).
+  - name: hproxy-privoxy
+    url: "https://raw.githubusercontent.com/hproxy-com/free-proxy-list/main/live.txt"
+    interval_seconds: 1800
+    exclude_filter: ""
+    protocols: [privoxy]
+    default_protocol: privoxy
+    ports: [8118]
+    max_nodes: 80
+
+  # Burp Suite's proxy listener is a plain HTTP proxy.  Free lists do not tag
+  # "burp" entries, so take the 8080/8081 HTTP listeners and label them burp;
+  # they work as a Burp upstream/listener replacement and with privoxy.
+  - name: thespeedx-burp
+    url: "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt"
+    mirror_url: "https://cdn.jsdelivr.net/gh/TheSpeedX/PROXY-List@master/http.txt"
+    interval_seconds: 1800
+    exclude_filter: ""
+    protocols: [burp]
+    default_protocol: burp
+    label: burp
+    ports: [8080, 8081]
+    max_nodes: 80
+
+  # PAC: proxydataio publishes a real FindProxyForURL PAC with per-country
+  # SOCKS5 endpoints.  The parser extracts every PROXY/SOCKS5 directive.
+  - name: proxydataio-pac
+    url: "https://raw.githubusercontent.com/proxydataio/pac-scripts/main/geo-routing.pac"
+    interval_seconds: 3600
+    exclude_filter: ""
+    protocols: [pac]
+    max_nodes: 120
+
 general:
   # Bind all local proxy ports to loopback only (secure).
   # Change to "0.0.0.0" ONLY if you know what you are doing.
@@ -116,6 +198,16 @@ general:
   # Health-check / latency-test target (measured THROUGH each proxy).
   health_check_url: "https://www.gstatic.com/generate_204"
   health_check_interval: 300       # seconds between node health checks
+
+# ---------------------------------------------------------------------
+#  WEB DASHBOARD — صفحه وب مدیریت همه پروتکل‌ها + ms (Django)
+#  اجرا: ./proxbox-cli web   یا   ./web.sh
+#  آدرس: http://SERVER_IP:8009/   (برای دسترسی فقط از خود سرور: host 127.0.0.1)
+# ---------------------------------------------------------------------
+web:
+  host: "0.0.0.0"
+  port: 8009
+  secret: "proxbox-web-change-me"
 
 # ---------------------------------------------------------------------
 #  FASTEST-SERVER POLICY — سریع‌ترین سرورها (کمترین ms) همیشه انتخاب شوند
@@ -137,7 +229,7 @@ fastest:
 #  standalone = کانفیگ‌های مستقل با پورت مخصوص خودشان.
 # ---------------------------------------------------------------------
 protocols:
-  enabled: [ss, vmess, vless, trojan, hysteria2, tuic, anytls]
+  enabled: [ss, vmess, vless, trojan, hysteria2, tuic, anytls, socks5, http, privoxy, burp, quic, pac]
   max_per_provider: 400
   standalone:
     - {name: proto-reality,    protocol: reality,    port: 1101, socks_port: 2101, strategy: url-test}
@@ -148,6 +240,12 @@ protocols:
     - {name: proto-ss,         protocol: ss,         port: 1106, socks_port: 2106, strategy: url-test}
     - {name: proto-anytls,     protocol: anytls,     port: 1107, socks_port: 2107, strategy: url-test}
     - {name: proto-tuic,       protocol: tuic,       port: 1108, socks_port: 2108, strategy: url-test}
+    - {name: proto-privoxy,    protocol: privoxy,    port: 1109, socks_port: 2109, strategy: url-test}
+    - {name: proto-burp,       protocol: burp,       port: 1110, socks_port: 2110, strategy: url-test}
+    - {name: proto-quic,       protocol: quic,       port: 1111, socks_port: 2111, strategy: url-test}
+    - {name: proto-pac,        protocol: pac,        port: 1112, socks_port: 2112, strategy: url-test}
+    - {name: proto-http,       protocol: http,       port: 1113, socks_port: 2113, strategy: url-test}
+    - {name: proto-socks5,     protocol: socks5,     port: 1114, socks_port: 2114, strategy: url-test}
 
 # ---------------------------------------------------------------------
 #  LAYERS — لایه‌های انتقال خارجی (اختیاری، رایگان)

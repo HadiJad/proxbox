@@ -17,6 +17,8 @@ Commands:
     test             show exit IP for every task port (plus direct IP)
     run TASK -- CMD  execute a command through proxychains4 for a task
     list-sources     preview what the subscription currently contains
+    protocols        show per-protocol node counts + fastest ms
+    web              run the Django dashboard (all protocols + ms, port 8009)
     doctor           full health/environment check
     where            print important project paths
 """
@@ -1411,6 +1413,37 @@ def cmd_doctor(args) -> None:
     ok("all critical checks passed")
 
 
+def cmd_web(args) -> None:
+    """Run the Django dashboard (default http://0.0.0.0:8009/)."""
+    s = load_settings(getattr(args, "settings", None))
+    web = s.get("web") or {}
+    host = getattr(args, "host", None) or web.get("host") or "0.0.0.0"
+    port = int(getattr(args, "port", None) or web.get("port") or 8009)
+    manage = PROJECT_ROOT / "web" / "manage.py"
+    if not manage.exists():
+        fail(f"web dashboard not found: {manage}")
+        sys.exit(1)
+    if not (1 <= port <= 65535):
+        warn(f"web port {port} is outside the valid TCP range 1-65535")
+        sys.exit(2)
+    try:
+        import django  # noqa: F401
+    except ImportError:
+        fail("Django is not installed in the venv — run: ./venv/bin/pip install -r requirements.txt")
+        sys.exit(1)
+    if host in ("0.0.0.0", "::"):
+        ok(f"dashboard: http://<server-ip>:{port}/  (local: http://127.0.0.1:{port}/)")
+    else:
+        ok(f"dashboard: http://{host}:{port}/")
+    info("bind: " + host + f":{port}  (API: /api/servers, /api/refresh, /healthz)")
+    info("Ctrl+C stops the web server; mihomo keeps running.")
+    cmd = [sys.executable, str(manage), "runserver", f"{host}:{port}", "--noreload"]
+    try:
+        subprocess.run(cmd, cwd=str(PROJECT_ROOT / "web"), check=False)
+    except KeyboardInterrupt:
+        info("dashboard stopped")
+
+
 def cmd_where(args) -> None:
     for label, path in [
         ("project root", PROJECT_ROOT),
@@ -1427,6 +1460,8 @@ def cmd_where(args) -> None:
         ("fastest servers (txt)", FASTEST_TXT),
         ("fastest servers (yaml)", FASTEST_YAML),
         ("protocol providers", PROVIDERS_DIR / "proto-reality.yaml"),
+        ("web dashboard (Django)", PROJECT_ROOT / "web"),
+        ("web wrapper", PROJECT_ROOT / "web.sh"),
         ("offline seeds", PROJECT_ROOT / "seeds" / "providers"),
         ("WARP profile", PROJECT_ROOT / "runtime" / "warp"),
         ("layer processes/logs", PROJECT_ROOT / "runtime" / "layers"),
@@ -1469,6 +1504,7 @@ QUICK START
   ./proxbox-cli start          # start mihomo (systemd if installed, else background)
   ./proxbox-cli configs        # every config + current node + latency (ms)
   ./proxbox-cli protocols      # vless/reality/vmess/... + fastest ms per protocol
+  ./proxbox-cli web            # Django dashboard: protocols + ms on :8009
   ./proxbox-cli layers         # Tor/WARP/DNS/V2Ray layers + chains (optional)
   ./proxbox-cli selftest       # one-shot test of sources/protocols/layers/configs
   ./px 1 curl -s https://api.ipify.org
@@ -1481,7 +1517,7 @@ GLOBAL USE  (works from ANY directory after ./install.sh)
   proxychains4 --task task1-eu curl -s https://api.ipify.org
   ~/proxybox/proxychains4 -f runtime/proxychains/task1-eu.conf curl -s ...
   proxychains4 --help-tasks    # list tasks
-  px ... | sx ... | proxbox ...  are installed globally as well
+  px ... | sx ... | proxbox ... | proxbox-web ...  are installed globally as well
   (the wrapper resolves project-relative -f paths and always execs /usr/bin/proxychains4)
 
 CONFIGS + LATENCY (ms)
@@ -1496,6 +1532,16 @@ CONFIGS + LATENCY (ms)
   ./proxbox-cli fastest                 # full ranking, lowest ms first
   px -l | sx -l                         # task table read from runtime/configs.tsv
   files: runtime/configs.tsv | runtime/configs.json | runtime/fastest.txt
+
+WEB DASHBOARD  (Django, default :8009)
+  ./proxbox-cli web                 # http://SERVER_IP:8009/
+  ./web.sh                          # same, from any shell
+  ./proxbox-cli web --host 127.0.0.1 --port 8009   # local-only
+  settings.yaml: web.host, web.port (valid range 1-65535; 80009 is above the maximum TCP port, use 8009)
+  The page lists every protocol/server with ms (lowest first), shows the task
+  ID for ./px / ./sx / proxychains4, and has refresh-all / refresh-protocol
+  buttons (background job + live status). APIs: /api/servers, /api/refresh,
+  /api/refresh/status, /healthz.
 
 SELF-UPDATE  (keeps settings.yaml and runtime/providers/)
   ./update.sh                 # git pull + reinstall + restart
@@ -1531,9 +1577,12 @@ PROTOCOLS + LAYERS  (all free; combined configs are generated automatically)
   ./proxbox-cli selftest                  # + exit IP and round-trip ms per config
 
   protocol providers (one file each, free nodes from every source):
-    ss vmess vless trojan hysteria2 tuic anytls + reality (VLESS XTLS subset)
+    ss vmess vless trojan hysteria2 tuic anytls socks5 http
+    + privoxy burp quic (Hysteria2/TUIC/VLESS QUIC subset) pac (PAC files)
+    + reality (VLESS XTLS subset)
     standalone configs: proto-reality, proto-vless, proto-hysteria2, proto-vmess,
-    proto-trojan, proto-ss, proto-anytls, proto-tuic (ports in `configs`)
+    proto-trojan, proto-ss, proto-anytls, proto-tuic, proto-privoxy, proto-burp,
+    proto-quic, proto-pac, proto-http, proto-socks5 (ports in `configs`)
 
   external layers (optional local bridges):
     tor       127.0.0.1:9050   (sudo apt install tor)
@@ -1752,6 +1801,18 @@ def build_parser() -> argparse.ArgumentParser:
         "status",
         help="show service and mixed/socks port status, sorted by latency (ms)",
     ).set_defaults(func=cmd_status)
+
+    wp = sub.add_parser(
+        "web",
+        help="run the Django dashboard (all protocols + ms, port 8009 by default)",
+        description="Start the ProxBox Django dashboard. It lists every protocol/server "
+                    "with latency in ms (lowest first), shows task IDs usable with ./px, "
+                    "./sx and proxychains4, and offers buttons to refresh all sources or "
+                    "one protocol. Default bind: 0.0.0.0:8009 (settings.yaml: web.host/web.port).",
+    )
+    wp.add_argument("--host", help="bind address (default: web.host, 0.0.0.0)")
+    wp.add_argument("--port", type=int, help="TCP port (default: web.port, 8009)")
+    wp.set_defaults(func=cmd_web)
 
     lp = sub.add_parser("list", help="show tasks, selected node and node counts")
     lp.add_argument("-v", "--verbose", action="store_true", help="list every node name in each group")

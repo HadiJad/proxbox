@@ -3,7 +3,7 @@
 #  ProxBox uninstaller
 #
 #  1. removes the global commands / compatibility symlinks and the PATH block
-#     (proxychains4, px, sx, proxbox, proxbox-update, opx, ~/proxbox, ~/proxybox)
+#     (proxychains4, px, sx, proxbox, proxbox-update, proxbox-web, opx, ~/proxbox, ~/proxybox)
 #  2. stops and disables the systemd unit (if installed)
 #  3. stops any background mihomo process
 #  4. deletes the whole project folder (venv, runtime, configs, binary)
@@ -42,7 +42,7 @@ remove_shims() {
     [ -n "$home_dir" ] || home_dir="$HOME"
   fi
   for bindir in "/usr/local/bin" "$home_dir/.local/bin"; do
-    for name in proxychains4 px sx proxbox proxbox-update opx; do
+    for name in proxychains4 px sx proxbox proxbox-update proxbox-web opx; do
       link="$bindir/$name"
       [ -L "$link" ] || continue
       target="$(readlink -f "$link" 2>/dev/null || true)"

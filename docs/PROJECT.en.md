@@ -61,8 +61,8 @@ The project is designed to be **relocatable** (anchored to its own folder) and
 | Unit user | the user that installed with sudo (currently `root`) |
 | mihomo binary | `bin/mihomo` — Mihomo Meta v1.19.34 linux amd64 |
 | Controller | `127.0.0.1:9090`, secret `proxbox-change-me` |
-| Subscription | nine free sources in `subscriptions:` (Shadowmere, aiboboxx, ripaojiedian, peasoft, anaer, chengaopan, aliilapro, ermaozi, freefq) |
-| Provider cache | `runtime/providers/<source>.yaml` + `proto-*.yaml` (~750 nodes across protocols) |
+| Subscription | seventeen free sources in `subscriptions:` (Shadowmere, aiboboxx, ripaojiedian, peasoft, anaer, chengaopan, aliilapro, ermaozi, freefq + free HTTP/SOCKS/privoxy/burp/PAC lists) |
+| Provider cache | `runtime/providers/<source>.yaml` + `proto-*.yaml` (~1400 nodes across protocols) |
 | Tasks | 17 country/job tasks (`1081–1097` / `2081–2097`) + 8 protocol configs (`1101–1108` / `2101–2108`) |
 | Layers | Tor / WARP / DNS tunnel / V2Ray (`auto`; standalone `1151–1154` / `2151–2154`, chained `+100…+400`) |
 | Offline seeds | `seeds/providers/*.yaml` (16 files) for `install.sh --offline` / `setup --offline` |
@@ -95,7 +95,7 @@ Protocol configs (standalone, all `url-test`): `proto-reality` 1101/2101,
 `proto-vless` 1102/2102, `proto-hysteria2` 1103/2103, `proto-vmess` 1104/2104,
 `proto-trojan` 1105/2105, `proto-ss` 1106/2106, `proto-anytls` 1107/2107,
 `proto-tuic` 1108/2108. With a layer available, every task and protocol config
-also gets a `<name>-via-<layer>` twin (see §6.5c).
+also gets a `<name>-via-<layer>` twin (see §6.5d).
 
 ---
 
@@ -154,9 +154,10 @@ proxbox/
 ├── start.sh / stop.sh / status.sh   ← shorthand for proxbox-cli start/stop/status
 ├── install.sh                 ← full installer / refresher
 ├── update.sh                  ← self-updater: git pull + install.sh --refresh
+├── web.sh                     ← Django dashboard wrapper (:8009)
 ├── proxychains4               ← global wrapper: resolves project-relative -f paths
 ├── uninstall.sh               ← remove global shims + stop + remove unit/cron + delete folder
-├── requirements.txt           ← requests, PyYAML, PySocks (venv only)
+├── requirements.txt           ← requests, PyYAML, PySocks, Django (venv only)
 ├── LICENSE                    ← MIT
 ├── README.fa.md / README.en.md
 ├── docs/
@@ -180,6 +181,10 @@ proxbox/
 ├── templates/
 │   ├── proxychains.conf.tmpl  ← variables: ${CONF_PATH}, ${LISTEN}, ${PORT}
 │   └── proxbox.service.tmpl   ← variables: ${SERVICE_USER}, ${PROJECT_DIR}, ...
+├── web/                       ← Django dashboard (stateless, no database)
+│   ├── manage.py
+│   ├── proxbox_web/           ← Django settings/urls/wsgi/asgi
+│   └── dashboard/             ← views, API and the Persian RTL template
 ├── bin/
 │   ├── mihomo                 ← bundled core (amd64; arm64 downloaded on install)
 │   ├── mihomo.sha256          ← sha256 used by install.sh
@@ -217,7 +222,7 @@ System-level artifacts created by the project:
 | marked `~/.local/bin` PATH block (only when sudo is unavailable) | `install.sh` | `uninstall.sh` |
 
 The global commands are `proxychains4`, `px`, `sx`, `proxbox`,
-`proxbox-update` and `opx`. Use `--no-global` to skip them entirely.
+`proxbox-update`, `proxbox-web` and `opx`. Use `--no-global` to skip them entirely.
 
 ---
 
@@ -459,18 +464,23 @@ Then:
 ### 6.5b `protocols:` — per-protocol providers and standalone configs
 
 Every downloaded source is parsed into `ss`, `vmess`, `vless`, `trojan`,
-`hysteria2`, `tuic` and `anytls`, then aggregated per protocol into
+`hysteria2`, `tuic`, `anytls`, `socks5`, `http`, `privoxy`, `burp`, `quic`
+and `pac`, then aggregated per protocol into
 `runtime/providers/proto-<name>.yaml`. VLESS nodes with `reality-opts`
-(public key) are also copied into `proto-reality.yaml`.
+(public key) are also copied into `proto-reality.yaml`. `quic` is derived from
+Hysteria2/TUIC and VLESS/VMess `type=quic`; `privoxy`/`burp` are HTTP-wire
+proxies kept under their own source label; `pac` nodes come from
+`FindProxyForURL` files. Plain `host:port` lists use each source's
+`default_protocol`, optional `label` and `ports` filter.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `enabled` | list | all seven | protocols aggregated into `proto-*.yaml` |
+| `enabled` | list | all supported | protocols aggregated into `proto-*.yaml` |
 | `max_per_provider` | int | `400` | node cap per protocol provider |
-| `standalone` | list | reality/vless/hysteria2/vmess/trojan/ss/anytls/tuic | one local config per protocol |
+| `standalone` | list | reality/vless/hysteria2/vmess/trojan/ss/anytls/tuic/privoxy/burp/quic/pac/http/socks5 | one local config per protocol |
 
 Each `standalone` entry is `{name, protocol, port, socks_port, strategy}`.
-Default ports are 1101–1108 (mixed) and 2101–2108 (SOCKS5). `reality` is never
+Default ports are 1101–1114 (mixed) and 2101–2114 (SOCKS5). `reality` is never
 requested from a source; it is derived from VLESS nodes.
 
 Tasks can consume a protocol directly:
@@ -487,7 +497,31 @@ Tasks can consume a protocol directly:
 protocol; `--test` refreshes health history first. All protocols remain first
 class in `fastest`, `configs`, `px`/`sx` and the wrappers.
 
-### 6.5c `layers:` and `chain_layers:` — free external transports
+### 6.5c Web dashboard (`web:`) — Django, port 8009
+
+`./proxbox-cli web` (or `./web.sh`, global `proxbox-web`) starts a stateless
+Django dashboard:
+
+- every protocol/provider with node count, alive count and fastest ms;
+- every server sorted by latency, lowest ms first (dead/unknown last);
+- the task **ID**, protocol and exact `./px ID`, `./sx ID` and
+  `proxychains4 -f runtime/proxychains/<name>.conf` commands;
+- a refresh button that targets **all protocols** or **one protocol**; it
+  downloads only the relevant sources, rebuilds `proto-*.yaml`, regenerates the
+  runtime config, reloads mihomo, health-checks the chosen providers and
+  refreshes the fastest ranking. The job runs in a background thread and the
+  browser polls `/api/refresh/status`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `web.host` | `0.0.0.0` | bind address (`127.0.0.1` for local-only) |
+| `web.port` | `8009` | TCP port; valid range is 1–65535 (80009 is not a valid port) |
+| `web.secret` | dev value | reserved for a TLS reverse proxy |
+
+API: `GET /api/servers[?protocol=x]`, `POST /api/refresh` (JSON
+`{"protocol":"all"}`), `GET /api/refresh/status?job=ID`, `GET /healthz`.
+
+### 6.5d `layers:` and `chain_layers:` — free external transports
 
 Four optional local transports: Tor, Cloudflare WARP, a DNS tunnel and a local
 V2Ray/Xray SOCKS inbound. Each can be used standalone and chained to every
@@ -525,7 +559,7 @@ Semantics:
 ./proxbox-cli selftest               # test sources, protocols, layers, exit IPs
 ```
 
-### 6.5d Offline operation
+### 6.5e Offline operation
 
 ```bash
 ./install.sh --offline                 # seeds/providers + existing ./venv
@@ -804,6 +838,7 @@ table and the complete settings reference). Per-command details:
 | `maintain` (`watchdog`) | `[--refresh] [--all] [--dry-run] [--quiet] [--json]` | enforce the fastest policy now: replace dead select nodes, re-test dead url-test/fallback groups |
 | `update` | `[--quiet] [--offline]` | refresh sources, reload providers, re-pick fastest alive nodes; `--offline` reloads cache only |
 | `protocols` | `[--test] [--json]` | per-protocol node count + fastest measured node/ms |
+| `web` | `[--host H] [--port N]` | Django dashboard: all protocols/servers + ms (lowest first), refresh all/one protocol, task IDs for `./px`/`./sx`/proxychains4 |
 | `layers` | `[--json] [--test] [--start NAME] [--stop NAME]` | Tor/WARP/DNS/V2Ray endpoints, open ports, ms, chained configs |
 | `warp` | `[--setup] [--force] [--start] [--stop] [--show] [--test]` | free Cloudflare WARP: wgcf WireGuard profile or warp-plus SOCKS |
 | `selftest` | `[--quick] [--json] [--limit N]` | sources + protocols + layers + exit IP/ms of every config |

@@ -21,7 +21,7 @@ live in `README.en.md`; here we only follow the practical path.
    the `~/proxbox` + `~/proxybox` compatibility symlinks, so you can run them
    from **any** directory.
 6. If you ran it with sudo: installed and enabled the systemd unit (auto-start on boot).
-7. Started mihomo, downloaded every free source in `settings.yaml` (nine by
+7. Started mihomo, downloaded every free source in `settings.yaml` (seventeen by
    default), aggregated the per-protocol providers and ran a smoke test.
 
 If you have not installed yet: `./install.sh` (or `sudo ./install.sh`).

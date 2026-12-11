@@ -2,10 +2,19 @@
 
 ProxBox's original fetcher only understood ``ss://`` links.  Free public
 subscriptions nowadays ship a mix of Shadowsocks, VMess, VLESS (including
-XTLS-Reality), Trojan, Hysteria2, TUIC, AnyTLS and SOCKS links.  This module
-turns every common share-link into a plain mihomo proxy dictionary so the rest
-of the project (providers, groups, latency ranking, layers) does not care
-which protocol a node uses.
+XTLS-Reality), Trojan, Hysteria2, TUIC, AnyTLS, SOCKS and plain HTTP links.
+On top of those wire protocols this module also understands the free-server
+formats people paste into proxy lists:
+
+* ``privoxy://`` and ``burp://`` / ``burpsuite://`` / ``burps://`` proxies
+  (HTTP proxy wire format, kept under their own protocol label);
+* ``quic://`` links (mapped to the QUIC-based Hysteria2 transport) plus every
+  VLESS/VMess ``type=quic`` and Hysteria2/TUIC node as the derived ``quic``
+  protocol;
+* ``PAC`` files: every ``PROXY host:port`` / ``SOCKS5 host:port`` directive in
+  a ``FindProxyForURL`` payload becomes a normal proxy node;
+* plain ``host:port`` lists (one per line), with a configurable default
+  protocol such as ``http`` or ``privoxy``.
 
 The parsers are intentionally forgiving: a malformed share-link is skipped
 instead of breaking the whole subscription, and every returned dict is
@@ -16,7 +25,10 @@ Public entry points:
 
 * ``parse_uri``             – one share-link -> mihomo proxy dict (or None)
 * ``parse_subscription``    – a base64/plain subscription body -> proxy dicts
+* ``parse_pac_body``        – a PAC JavaScript body -> proxy dicts
 * ``sanitize_proxy``        – validate + normalise one mihomo proxy dict
+* ``protocol_of``           – real protocol label (privoxy/burp/quic/pac/...)
+* ``protocol_matches``      – filter helper used by the fetcher
 * ``dedupe``                – stable de-duplication for provider files
 """
 from __future__ import annotations
@@ -28,6 +40,8 @@ import re
 import urllib.parse
 
 # Protocols ProxBox can both parse and write to mihomo provider files.
+# privoxy/burp/pac are HTTP/SOCKS wire formats with their own source label;
+# quic is the derived QUIC subset (Hysteria2/TUIC/VLESS type=quic).
 SUPPORTED_PROTOCOLS = (
     "ss",
     "vmess",
@@ -39,11 +53,16 @@ SUPPORTED_PROTOCOLS = (
     "ssr",
     "socks5",
     "http",
+    "privoxy",
+    "burp",
+    "quic",
+    "pac",
 )
 
 # Protocols that are commonly offered by free public subscriptions.  HTTP
-# proxies are deliberately excluded from the default: most are open relays and
-# an unauthenticated HTTP proxy is a privacy risk.
+# proxies are included because the free privoxy/burp/PAC sources requested by
+# users are ordinary open HTTP/SOCKS proxies; treat them as public and
+# untrusted (never send credentials through them).
 DEFAULT_PROTOCOLS = (
     "ss",
     "vmess",
@@ -52,10 +71,29 @@ DEFAULT_PROTOCOLS = (
     "hysteria2",
     "tuic",
     "anytls",
+    "socks5",
+    "http",
+    "privoxy",
+    "burp",
+    "quic",
+    "pac",
 )
 
 # mihomo transport names we accept in VLESS/VMess/Trojan share-links.
 _TRANSPORTS = {"tcp", "raw", "ws", "grpc", "http", "h2", "quic", "xhttp"}
+
+# Schemes that are really an HTTP proxy but keep a distinct protocol label.
+_HTTP_LABELS = {
+    "privoxy": "privoxy",
+    "burp": "burp",
+    "burps": "burp",
+    "burpsuite": "burp",
+    "burp-suite": "burp",
+    "pac": "pac",
+}
+
+# QUIC-based wire protocols.  ``quic`` is a derived view over these nodes.
+_QUIC_TYPES = {"hysteria", "hysteria2", "tuic"}
 
 # Private / special-use address ranges we never want to dial.
 _PRIVATE_NETS = tuple(
@@ -82,6 +120,74 @@ _PRIVATE_NETS = tuple(
 )
 
 _NAME_RX = re.compile(r"[\x00-\x1f\x7f]+")
+_PAC_RX = re.compile(
+    r"\b(PROXY|HTTP|HTTPS|SOCKS5?|SOCKS4)\s+"
+    r"(\[[0-9a-fA-F:]+\]|[A-Za-z0-9._-]+):(\d{1,5})",
+    re.IGNORECASE,
+)
+
+
+def protocol_of(proxy: dict | None) -> str:
+    """Return the real protocol label of a parsed proxy.
+
+    Most nodes are simply their mihomo ``type``.  privoxy/burp/PAC nodes are
+    HTTP/SOCKS under the hood but carry a ``protocol`` marker so they can feed
+    their own ``proto-privoxy`` / ``proto-burp`` / ``proto-pac`` provider.
+    """
+    if not isinstance(proxy, dict):
+        return ""
+    label = str(proxy.get("protocol") or "").strip().lower()
+    if label:
+        return label
+    return str(proxy.get("type") or "").strip().lower()
+
+
+def is_quic(proxy: dict | None) -> bool:
+    """True for every node that actually runs over QUIC/UDP."""
+    if not isinstance(proxy, dict):
+        return False
+    ptype = str(proxy.get("type") or "").strip().lower()
+    if ptype in _QUIC_TYPES:
+        return True
+    if str(proxy.get("network") or "").strip().lower() in ("quic", "http3"):
+        return True
+    return protocol_of(proxy) == "quic"
+
+
+def is_reality(proxy: dict | None) -> bool:
+    """True for a VLESS node carrying XTLS-Reality parameters."""
+    return bool(
+        isinstance(proxy, dict)
+        and str(proxy.get("type") or "").lower() == "vless"
+        and isinstance(proxy.get("reality-opts"), dict)
+        and proxy["reality-opts"].get("public-key")
+    )
+
+
+def protocol_matches(proxy: dict | None, wanted) -> bool:
+    """Return True when ``proxy`` belongs to any requested protocol label.
+
+    ``wanted`` may contain native mihomo types (vless, hysteria2, ...) and
+    derived labels (reality, quic, privoxy, burp, pac).  An empty filter means
+    "accept everything".
+    """
+    if not isinstance(proxy, dict):
+        return False
+    if not wanted:
+        return True
+    wanted = {str(item).strip().lower() for item in wanted if str(item).strip()}
+    if not wanted:
+        return True
+    ptype = str(proxy.get("type") or "").strip().lower()
+    label = protocol_of(proxy)
+    if ptype in wanted or label in wanted:
+        return True
+    if "quic" in wanted and is_quic(proxy):
+        return True
+    if "reality" in wanted and is_reality(proxy):
+        return True
+    return False
+
 
 
 def _b64(data: str) -> str:
@@ -553,6 +659,139 @@ def parse_http(uri: str) -> dict | None:
     return out
 
 
+def _parse_http_like(uri: str, scheme: str, label: str) -> dict | None:
+    """Shared parser for privoxy / burp / PAC-style HTTP proxy links."""
+    parts = _split_uri(uri, scheme)
+    if not parts:
+        return None
+    name, userinfo, server, port, p = parts
+    username, password = "", ""
+    if userinfo and ":" in userinfo:
+        username, password = userinfo.split(":", 1)
+    elif userinfo:
+        username = userinfo
+    out: dict = {
+        "name": name or f"{server}:{port}",
+        "type": "http",
+        "server": server,
+        "port": port,
+        "protocol": label,
+        "udp": False,
+    }
+    if scheme.endswith("s") or scheme.endswith("+https") or "tls" in p:
+        out["tls"] = True
+        out["skip-cert-verify"] = True
+    if username:
+        out["username"] = username
+        out["password"] = password
+    return out
+
+
+def parse_privoxy(uri: str) -> dict | None:
+    """Privoxy-style HTTP proxy: ``privoxy://user:pass@host:port``."""
+    scheme = uri.split("://", 1)[0].lower()
+    return _parse_http_like(uri, scheme, "privoxy")
+
+
+def parse_burp(uri: str) -> dict | None:
+    """Burp Suite HTTP proxy: ``burp://user:pass@host:port``."""
+    scheme = uri.split("://", 1)[0].lower()
+    return _parse_http_like(uri, scheme, "burp")
+
+
+def parse_pac_proxy(uri: str) -> dict | None:
+    """A single ``pac://host:port`` entry (rare, but cheap to support)."""
+    scheme = uri.split("://", 1)[0].lower()
+    return _parse_http_like(uri, scheme, "pac")
+
+
+def parse_quic(uri: str) -> dict | None:
+    """``quic://password@host:port`` -> mihomo Hysteria2 (QUIC transport).
+
+    Free lists sometimes publish QUIC-only nodes with a generic ``quic://``
+    scheme and no explicit hysteria2 marker.  The password is the only piece
+    of information mihomo needs for such a node.
+    """
+    scheme = uri.split("://", 1)[0].lower()
+    parts = _split_uri(uri, scheme)
+    if not parts:
+        return None
+    name, userinfo, server, port, p = parts
+    if not userinfo:
+        return None
+    password = userinfo.rsplit(":", 1)[-1] if ":" in userinfo else userinfo
+    if not password:
+        return None
+    out: dict = {
+        "name": name or f"{server}:{port}",
+        "type": "hysteria2",
+        "server": server,
+        "port": port,
+        "password": password,
+        "protocol": "quic",
+    }
+    if p.get("sni"):
+        out["sni"] = p["sni"]
+    if _bool(p.get("insecure")) or _bool(p.get("allowInsecure")):
+        out["skip-cert-verify"] = True
+    alpn = _alpn(p.get("alpn"))
+    if alpn:
+        out["alpn"] = alpn
+    if p.get("obfs"):
+        out["obfs"] = p["obfs"]
+        out["obfs-password"] = p.get("obfs-password", "")
+    return out
+
+
+def parse_pac_body(body: str) -> list[dict]:
+    """Extract every proxy directive from a PAC ``FindProxyForURL`` file."""
+    proxies: list[dict] = []
+    for match in _PAC_RX.finditer(str(body or "")):
+        kind = match.group(1).upper()
+        host = match.group(2).strip("[]")
+        port = _port(match.group(3))
+        if port is None or not host:
+            continue
+        if kind.startswith("SOCKS"):
+            ptype = "socks5"
+        else:
+            ptype = "http"
+        node: dict = {
+            "name": f"pac-{host}:{port}",
+            "type": ptype,
+            "server": host,
+            "port": port,
+            "protocol": "pac",
+            "udp": ptype == "socks5",
+        }
+        if kind == "HTTPS":
+            node["tls"] = True
+            node["skip-cert-verify"] = True
+        sanitised = sanitize_proxy(node)
+        if sanitised:
+            proxies.append(sanitised)
+    return dedupe(proxies)
+
+
+def _looks_like_pac(text: str) -> bool:
+    low = str(text or "").lower()
+    return "findproxyforurl" in low or (
+        ".pac" in low and ("proxy " in low or "socks5 " in low or "socks " in low)
+    )
+
+
+def parse_plain(line: str, default_scheme: str = "http") -> dict | None:
+    """Parse a plain ``host:port`` / ``user:pass@host:port`` list line."""
+    text = str(line or "").strip().lstrip("-*• \t")
+    if not text or text.startswith("#") or "://" in text:
+        return None
+    text = text.split()[0]
+    if ":" not in text:
+        return None
+    scheme = str(default_scheme or "http").strip().lower() or "http"
+    return parse_uri(f"{scheme}://{text}")
+
+
 _PARSERS = {
     "ss": parse_ss,
     "vmess": parse_vmess,
@@ -566,6 +805,13 @@ _PARSERS = {
     "socks5": parse_socks,
     "http": parse_http,
     "https": parse_http,
+    "privoxy": parse_privoxy,
+    "burp": parse_burp,
+    "burps": parse_burp,
+    "burpsuite": parse_burp,
+    "burp-suite": parse_burp,
+    "pac": parse_pac_proxy,
+    "quic": parse_quic,
 }
 
 
@@ -615,7 +861,29 @@ def sanitize_proxy(proxy: dict | None) -> dict | None:
     if not isinstance(proxy, dict):
         return None
     p = {k: v for k, v in proxy.items() if v is not None and v != ""}
-    ptype = str(p.get("type") or "").lower()
+    ptype = str(p.get("type") or "").strip().lower()
+    label = str(p.get("protocol") or "").strip().lower()
+
+    # Some free lists mix mihomo-native types with descriptive labels.  A
+    # privoxy/burp/PAC node is an ordinary HTTP/SOCKS proxy on the wire, so we
+    # store the native type mihomo understands and keep the source label in
+    # `protocol` for the per-protocol provider and the web dashboard.
+    if ptype in _HTTP_LABELS:
+        label = label or _HTTP_LABELS[ptype]
+        ptype = "http"
+    elif ptype in ("quic", "http3"):
+        # Generic QUIC entries in Clash-style lists: map to the matching
+        # mihomo QUIC adapter when credentials are present.
+        if p.get("uuid") and p.get("password"):
+            ptype = "tuic"
+        elif p.get("password"):
+            ptype = "hysteria2"
+        else:
+            return None
+        label = label or "quic"
+    elif ptype in ("hysteria", "hysteria2", "tuic") and label == "":
+        label = "quic" if str(p.get("network") or "").lower() == "quic" else ""
+
     if ptype not in SUPPORTED_PROTOCOLS:
         return None
     server = str(p.get("server") or "").strip()
@@ -625,6 +893,8 @@ def sanitize_proxy(proxy: dict | None) -> dict | None:
     p["server"] = server
     p["port"] = port
     p["type"] = ptype
+    if label:
+        p["protocol"] = label
 
     name = _NAME_RX.sub(" ", str(p.get("name") or "")).strip()
     p["name"] = (name or f"{server}:{port}")[:120]
@@ -657,16 +927,6 @@ def sanitize_proxy(proxy: dict | None) -> dict | None:
     return p
 
 
-def is_reality(proxy: dict | None) -> bool:
-    """True for a VLESS node carrying XTLS-Reality parameters."""
-    return bool(
-        isinstance(proxy, dict)
-        and str(proxy.get("type") or "").lower() == "vless"
-        and isinstance(proxy.get("reality-opts"), dict)
-        and proxy["reality-opts"].get("public-key")
-    )
-
-
 def dedupe(proxies: list[dict], seen_names: set[str] | None = None) -> list[dict]:
     """Stable de-duplication by name and endpoint/credentials."""
     seen_names = seen_names if seen_names is not None else set()
@@ -677,6 +937,7 @@ def dedupe(proxies: list[dict], seen_names: set[str] | None = None) -> list[dict
             continue
         key = (
             proxy.get("type"),
+            proxy.get("protocol"),
             proxy.get("server"),
             proxy.get("port"),
             proxy.get("uuid") or proxy.get("password") or proxy.get("username"),
@@ -705,6 +966,12 @@ def decode_subscription_body(body: str) -> str:
     # Clash YAML and plain URI lists are already text.
     if text.startswith(("proxies:", "port:", "mixed-port:", "proxy-groups:")):
         return text
+    # PAC JavaScript and plain host:port lists are text too; trying base64 on
+    # them would silently turn them into random binary.
+    if _looks_like_pac(text):
+        return text
+    if "://" not in text and re.search(r"(?m)^\s*[^\s#]+:\d{1,5}\s*$", text):
+        return text
     try:
         decoded = _b64(text)
     except Exception:  # noqa: BLE001
@@ -715,16 +982,30 @@ def decode_subscription_body(body: str) -> str:
 def parse_subscription(
     body: str,
     protocols: tuple[str, ...] | list[str] | None = None,
+    plain_scheme: str = "http",
 ) -> list[dict]:
-    """Parse a base64/plain share-link subscription into mihomo proxies."""
-    wanted = {str(p).lower() for p in (protocols or DEFAULT_PROTOCOLS)}
+    """Parse a base64/plain share-link subscription into mihomo proxies.
+
+    Besides share-links this understands PAC files (``FindProxyForURL``) and
+    plain ``host:port`` lists, which is what most free privoxy/burp/HTTP
+    sources publish.  ``plain_scheme`` selects the protocol for plain lines.
+    """
+    wanted = {str(p).strip().lower() for p in (protocols or DEFAULT_PROTOCOLS)}
     text = decode_subscription_body(body)
+
+    if _looks_like_pac(text):
+        proxies = [p for p in parse_pac_body(text) if protocol_matches(p, wanted)]
+        return dedupe(proxies)
+
     proxies: list[dict] = []
     for line in text.splitlines():
         line = line.strip()
-        if "://" not in line:
+        if not line or line.startswith("#"):
             continue
-        proxy = parse_uri(line)
-        if proxy and proxy["type"] in wanted:
+        if "://" in line:
+            proxy = parse_uri(line)
+        else:
+            proxy = parse_plain(line, plain_scheme)
+        if proxy and protocol_matches(proxy, wanted):
             proxies.append(proxy)
     return dedupe(proxies)

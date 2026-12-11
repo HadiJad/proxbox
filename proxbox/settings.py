@@ -23,6 +23,8 @@ from pathlib import Path
 import yaml
 
 # Protocols the fetcher can parse and write into mihomo provider files.
+# privoxy/burp/pac are HTTP/SOCKS wire formats with their own label; quic is
+# the derived QUIC subset (Hysteria2/TUIC/VLESS type=quic).
 FETCH_PROTOCOLS = (
     "ss",
     "vmess",
@@ -31,6 +33,13 @@ FETCH_PROTOCOLS = (
     "hysteria2",
     "tuic",
     "anytls",
+    "ssr",
+    "socks5",
+    "http",
+    "privoxy",
+    "burp",
+    "quic",
+    "pac",
 )
 
 # Parse aliases used in share-links / user settings.
@@ -38,9 +47,21 @@ PROTOCOL_ALIASES = {
     "hy2": "hysteria2",
     "hysteria-2": "hysteria2",
     "shadowsocks": "ss",
+    "shadowsocksr": "ssr",
     "socks": "socks5",
     "socks5": "socks5",
+    "socks4": "socks4",
     "reality": "reality",
+    "burpsuite": "burp",
+    "burp-suite": "burp",
+    "burps": "burp",
+    "privoxy-http": "privoxy",
+    "proxy": "http",
+    "https": "http",
+    "http3": "quic",
+    "h3": "quic",
+    "quic": "quic",
+    "pac-file": "pac",
 }
 
 LAYER_DEFAULTS = {
@@ -161,6 +182,12 @@ DEFAULTS = {
             {"name": "proto-ss", "protocol": "ss", "port": 1106, "socks_port": 2106, "strategy": "url-test"},
             {"name": "proto-anytls", "protocol": "anytls", "port": 1107, "socks_port": 2107, "strategy": "url-test"},
             {"name": "proto-tuic", "protocol": "tuic", "port": 1108, "socks_port": 2108, "strategy": "url-test"},
+            {"name": "proto-privoxy", "protocol": "privoxy", "port": 1109, "socks_port": 2109, "strategy": "url-test"},
+            {"name": "proto-burp", "protocol": "burp", "port": 1110, "socks_port": 2110, "strategy": "url-test"},
+            {"name": "proto-quic", "protocol": "quic", "port": 1111, "socks_port": 2111, "strategy": "url-test"},
+            {"name": "proto-pac", "protocol": "pac", "port": 1112, "socks_port": 2112, "strategy": "url-test"},
+            {"name": "proto-http", "protocol": "http", "port": 1113, "socks_port": 2113, "strategy": "url-test"},
+            {"name": "proto-socks5", "protocol": "socks5", "port": 1114, "socks_port": 2114, "strategy": "url-test"},
         ],
     },
     "layers": copy.deepcopy(LAYER_DEFAULTS),
@@ -171,6 +198,13 @@ DEFAULTS = {
     "tasks": [],
     "static_proxies": [],
     "shadowsocks": [],
+    # Django dashboard (./proxbox-cli web / ./web.sh).  Bind to loopback if
+    # you do not want the UI reachable from other machines.
+    "web": {
+        "host": "0.0.0.0",
+        "port": 8009,
+        "secret": "proxbox-web-change-me",
+    },
 }
 
 STRATEGIES = ("url-test", "select", "fallback", "load-balance")
@@ -310,6 +344,16 @@ def load_settings(path: Path | None = None) -> dict:
     # ---- validation -----------------------------------------------------
     _validate_tasks(merged["tasks"])
     _validate_fastest(merged["fastest"])
+
+    # Django dashboard defaults.
+    web = merged.setdefault("web", {})
+    for key, value in DEFAULTS["web"].items():
+        web.setdefault(key, value)
+    web["port"] = _int(web.get("port", 8009), 8009, "web.port")
+    if not (1 <= web["port"] <= 65535):
+        raise SettingsError("web.port out of range (1-65535)")
+    web["host"] = str(web.get("host") or "0.0.0.0")
+    web["secret"] = str(web.get("secret") or "")
 
     # Validate the Shadowsocks shortcut list.
     for i, ss in enumerate(merged.get("shadowsocks") or [], 1):
@@ -612,6 +656,20 @@ def subscription_sources(s: dict) -> list[dict]:
         protocols = _protocols_from(item.get("protocols"), FETCH_PROTOCOLS)
         # reality is derived from vless; never request it from a source
         protocols = [p for p in protocols if p != "reality"]
+        default_protocol = normalize_protocol(
+            item.get("default_protocol") or item.get("plain_scheme") or "http"
+        ) or "http"
+        label = normalize_protocol(item.get("label") or "")
+        ports: list[int] = []
+        for value in _as_list(item.get("ports")):
+            try:
+                port = int(value)
+            except (TypeError, ValueError):
+                raise SettingsError(f"subscription '{name}': ports must be integers")
+            if not (1 <= port <= 65535):
+                raise SettingsError(f"subscription '{name}': port {port} out of range")
+            if port not in ports:
+                ports.append(port)
         try:
             max_nodes = int(item.get("max_nodes", base.get("max_nodes", 200)))
         except (TypeError, ValueError):
@@ -629,6 +687,9 @@ def subscription_sources(s: dict) -> list[dict]:
                     "exclude_filter", base.get("exclude_filter", "")
                 ),
                 "protocols": protocols or list(FETCH_PROTOCOLS),
+                "default_protocol": default_protocol,
+                "label": label,
+                "ports": ports,
                 "max_nodes": max(0, max_nodes),
             }
         )

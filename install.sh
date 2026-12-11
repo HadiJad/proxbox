@@ -10,7 +10,8 @@
 #    3. generates runtime configs from settings.yaml
 #       (runtime/config.yaml + runtime/proxychains/<task>.conf)
 #    4. installs proxychains4 via apt if missing (system package)
-#    5. installs GLOBAL commands: proxychains4, px, sx, proxbox, proxbox-update
+#    5. installs GLOBAL commands: proxychains4, px, sx, proxbox, proxbox-update,
+#       proxbox-web (Django dashboard)
 #       (into /usr/local/bin with sudo, else ~/.local/bin) and creates
 #       ~/proxbox + ~/proxybox compatibility symlinks. This is what makes
 #       `proxychains4 -f runtime/proxychains/task1-eu.conf ...` work from any
@@ -166,6 +167,7 @@ install_global_shims() {
       "sx:sx" \
       "proxbox:proxbox-cli" \
       "proxbox-update:update.sh" \
+      "proxbox-web:web.sh" \
       "opx:opx.sh"; do
     name="${pair%%:*}"
     src="${pair#*:}"
@@ -183,7 +185,7 @@ install_global_shims() {
       warn "could not link $target (permission?)"
     fi
   done
-  ok "global commands installed in $bindir: proxychains4 px sx proxbox proxbox-update opx"
+  ok "global commands installed in $bindir: proxychains4 px sx proxbox proxbox-update proxbox-web opx"
 
   # Compatibility aliases requested by users: ~/proxbox and ~/proxybox.
   local link
@@ -398,7 +400,7 @@ cat <<SUMMARY
     ~/proxybox/proxychains4 -f runtime/proxychains/task1-eu.conf curl ...
     proxychains4 --help-tasks
 
-  میان‌برهای آماده | generated shortcuts (25 configs: tasks 1081-1097, protocols 1101-1108):
+  میان‌برهای آماده | generated shortcuts (tasks 1081+, protocols 1101+):
 
     px 1 curl https://api.ipify.org         # proxychains4, task 1
     sx 2 curl https://api.ipify.org         # SOCKS5 env,     task 2
@@ -407,8 +409,15 @@ cat <<SUMMARY
     px -l                                   # tasks + current node + ms
     ./proxbox-cli run task3-manual -- curl https://api.ipify.org
 
+  پنل وب (Django) | web dashboard:
+    ./proxbox-cli web                 # http://SERVER_IP:8009/
+    ./web.sh                          # same (global: proxbox-web)
+    # همه پروتکل‌ها + ms (کمترین اول)، دکمه بروزرسانی همه/یک پروتکل
+    # ID هر کانفیگ برای ./px ID و ./sx ID و proxychains4 نمایش داده می‌شود
+
   پروتکل‌های رایگان + لایه‌ها | free protocols + optional layers:
-    ./proxbox-cli protocols          # vless/reality/vmess/trojan/ss/hysteria2/... + ms
+    ./proxbox-cli protocols          # ss/vmess/vless/trojan/hysteria2/tuic/
+                                     # anytls/privoxy/burp/quic/pac/http/... + ms
     ./proxbox-cli protocols --test   # تازه‌سازی سلامت و رتبه‌بندی با ms
     ./proxbox-cli layers             # Tor/WARP/DNS/V2Ray: وضعیت پورت و ms
     ./proxbox-cli warp --setup       # پروفایل رایگان WARP (WireGuard)

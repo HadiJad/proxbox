@@ -97,7 +97,7 @@ ProxBox یک **کلاینت پروکسی خودکفا** برای سرور لین
 `proto-vless` 1102/2102، `proto-hysteria2` 1103/2103، `proto-vmess` 1104/2104،
 `proto-trojan` 1105/2105، `proto-ss` 1106/2106، `proto-anytls` 1107/2107،
 `proto-tuic` 1108/2108. اگر لایه‌ای در دسترس باشد، هر تسک و هر کانفیگ پروتکلی
-یک دوقلوی `<name>-via-<layer>` هم می‌گیرد (بخش ۶.۵ج).
+یک دوقلوی `<name>-via-<layer>` هم می‌گیرد (بخش ۶.۵د).
 
 ---
 
@@ -156,9 +156,10 @@ proxbox/
 ├── start.sh / stop.sh / status.sh   ← میان‌بر proxbox-cli start/stop/status
 ├── install.sh                 ← نصب‌کننده/بازساز کامل
 ├── update.sh                  ← بروزرسان خودکار: git pull + install.sh --refresh
+├── web.sh                     ← رَپِر پنل وب Django (:8009)
 ├── proxychains4               ← رَپِر جهانی: مسیر نسبی -f را حل می‌کند
 ├── uninstall.sh               ← حذف شیم‌های جهانی + توقف + حذف یونیت/کران + حذف پوشه
-├── requirements.txt           ← requests، PyYAML، PySocks (فقط venv)
+├── requirements.txt           ← requests، PyYAML، PySocks، Django (فقط venv)
 ├── LICENSE                    ← MIT
 ├── README.fa.md / README.en.md
 ├── docs/
@@ -182,6 +183,10 @@ proxbox/
 ├── templates/
 │   ├── proxychains.conf.tmpl  ← متغیرها: ${CONF_PATH}، ${LISTEN}، ${PORT}
 │   └── proxbox.service.tmpl   ← متغیرها: ${SERVICE_USER}، ${PROJECT_DIR}، ...
+├── web/                       ← پنل وب Django (بدون دیتابیس، stateless)
+│   ├── manage.py
+│   ├── proxbox_web/           ← settings/urls/wsgi/asgi جنگو
+│   └── dashboard/             ← ویوها، API و قالب فارسی RTL
 ├── bin/
 │   ├── mihomo                 ← هسته‌ی همراه (amd64؛ arm64 هنگام نصب دانلود می‌شود)
 │   ├── mihomo.sha256          ← sha256 برای install.sh
@@ -219,7 +224,7 @@ proxbox/
 | بلوک نشان‌دار PATH برای `~/.local/bin` (فقط وقتی sudo نیست) | `install.sh` | `uninstall.sh` |
 
 دستورهای جهانی عبارت‌اند از `proxychains4`، `px`، `sx`، `proxbox`،
-`proxbox-update` و `opx`. با `--no-global` هیچ‌کدام نصب نمی‌شوند.
+`proxbox-update`، `proxbox-web` و `opx`. با `--no-global` هیچ‌کدام نصب نمی‌شوند.
 
 ---
 
@@ -465,18 +470,23 @@ subscriptions:
 
 ### ۶.۵ب `protocols:` — provider هر پروتکل + کانفیگ مستقل
 
-هر منبع دانلودشده به `ss`، `vmess`، `vless`، `trojan`، `hysteria2`، `tuic` و
-`anytls` تجزیه و در `runtime/providers/proto-<name>.yaml` تجمیع می‌شود. نودهای
-VLESS دارای `reality-opts` (public key) در `proto-reality.yaml` هم کپی می‌شوند.
+هر منبع دانلودشده به `ss`، `vmess`، `vless`، `trojan`، `hysteria2`، `tuic`،
+`anytls`، `socks5`، `http`، `privoxy`، `burp`، `quic` و `pac` تجزیه و در
+`runtime/providers/proto-<name>.yaml` تجمیع می‌شود. نودهای VLESS دارای
+`reality-opts` (public key) در `proto-reality.yaml` هم کپی می‌شوند.
+`quic` از Hysteria2/TUIC و VLESS/VMess با `type=quic` ساخته می‌شود؛
+`privoxy`/`burp` پروکسی‌های HTTP با برچسب خودشان‌اند؛ `pac` از فایل‌های
+`FindProxyForURL` استخراج می‌شود. لیست‌های ساده‌ی `host:port` با
+`default_protocol`، `label` و فیلتر `ports` هر منبع پردازش می‌شوند.
 
 | فیلد | نوع | پیش‌فرض | معنی |
 |---|---|---|---|
-| `enabled` | list | هر هفت پروتکل | پروتکل‌هایی که در `proto-*.yaml` جمع شوند |
+| `enabled` | list | همه‌ی پروتکل‌های پشتیبانی‌شده | پروتکل‌هایی که در `proto-*.yaml` جمع شوند |
 | `max_per_provider` | int | `400` | سقف نود هر provider پروتکلی |
-| `standalone` | list | reality/vless/hysteria2/vmess/trojan/ss/anytls/tuic | یک کانفیگ محلی برای هر پروتکل |
+| `standalone` | list | reality/vless/hysteria2/vmess/trojan/ss/anytls/tuic/privoxy/burp/quic/pac/http/socks5 | یک کانفیگ محلی برای هر پروتکل |
 
 هر آیتم `standalone` به شکل `{name, protocol, port, socks_port, strategy}` است.
-پورت‌های پیش‌فرض 1101–1108 (mixed) و 2101–2108 (SOCKS5) هستند. `reality` هیچ‌وقت
+پورت‌های پیش‌فرض 1101–1114 (mixed) و 2101–2114 (SOCKS5) هستند. `reality` هیچ‌وقت
 از منبع درخواست نمی‌شود؛ از نودهای VLESS ساخته می‌شود.
 
 تسک می‌تواند مستقیم از یک پروتکل استفاده کند:
@@ -493,7 +503,31 @@ VLESS دارای `reality-opts` (public key) در `proto-reality.yaml` هم کپ
 را نشان می‌دهد؛ `--test` اول تاریخچه‌ی سلامت را تازه می‌کند. همه‌ی پروتکل‌ها در
 `fastest`، `configs`، `px`/`sx` و رَپِرها کامل دیده می‌شوند.
 
-### ۶.۵ج `layers:` و `chain_layers:` — لایه‌های رایگان انتقال
+### ۶.۵ج پنل وب (`web:`) — جنگو، پورت 8009
+
+`./proxbox-cli web` (یا `./web.sh`، و دستور جهانی `proxbox-web`) یک پنل وب
+بدون دیتابیس اجرا می‌کند:
+
+- همه‌ی پروتکل‌ها/providerها با تعداد نود، تعداد زنده و کمترین ms؛
+- همه‌ی سرورها مرتب بر اساس ms (کمترین اول؛ مرده/نامعلوم آخر)؛
+- **ID** هر کانفیگ، نام پروتکل و دستور دقیق `./px ID`، `./sx ID` و
+  `proxychains4 -f runtime/proxychains/<name>.conf`؛
+- دکمه‌ی رفرش برای **همه‌ی پروتکل‌ها** یا **یک پروتکل**؛ فقط منابع مرتبط را
+  دانلود می‌کند، `proto-*.yaml` را بازمی‌سازد، کانفیگ runtime را دوباره تولید
+  و mihomo را reload می‌کند، provider انتخابی را health-check و رتبه‌بندی
+  سریع‌ترین را تازه می‌کند. کار در پس‌زمینه اجرا می‌شود و مرورگر وضعیت را از
+  `/api/refresh/status` می‌پرسد.
+
+| فیلد | پیش‌فرض | معنی |
+|---|---|---|
+| `web.host` | `0.0.0.0` | آدرس bind (`127.0.0.1` برای فقط خود سرور) |
+| `web.port` | `8009` | پورت TCP؛ محدوده‌ی مجاز 1-65535 (عدد 80009 پورت معتبر نیست) |
+| `web.secret` | مقدار توسعه | رزرو برای reverse proxy با TLS |
+
+API: `GET /api/servers[?protocol=x]`، `POST /api/refresh` با JSON
+`{"protocol":"all"}`، `GET /api/refresh/status?job=ID`، `GET /healthz`.
+
+### ۶.۵د `layers:` و `chain_layers:` — لایه‌های رایگان انتقال
 
 چهار لایه‌ی محلی اختیاری: Tor، Cloudflare WARP، تونل DNS و inbound SOCKS محلی
 V2Ray/Xray. هر کدام هم مستقل و هم زنجیره‌شده با همه‌ی کانفیگ‌ها قابل استفاده است.
@@ -530,7 +564,7 @@ V2Ray/Xray. هر کدام هم مستقل و هم زنجیره‌شده با ه�
 ./proxbox-cli selftest               # تست منابع، پروتکل‌ها، لایه‌ها و IP خروجی
 ```
 
-### ۶.۵د اجرای آفلاین
+### ۶.۵ه اجرای آفلاین
 
 ```bash
 ./install.sh --offline                 # seeds/providers + venv موجود
@@ -810,6 +844,7 @@ git -c http.proxy=socks5h://127.0.0.1:2081 clone https://github.com/org/repo.git
 | `maintain` (`watchdog`) | `[--refresh] [--all] [--dry-run] [--quiet] [--json]` | اجرای فوری سیاست پرسرعت‌ترین: جایگزینی نود مرده در select و تست دوباره‌ی url-test/fallback |
 | `update` | `[--quiet] [--offline]` | رفرش منابع، رفرش providerها، انتخاب دوباره‌ی سریع‌ترین نودهای زنده؛ `--offline` فقط کش |
 | `protocols` | `[--test] [--json]` | تعداد نود هر پروتکل + سریع‌ترین نود/ms |
+| `web` | `[--host H] [--port N]` | پنل وب Django: همه پروتکل‌ها/سرورها + ms (کمترین اول)، رفرش همه/یک پروتکل، ID برای `./px`/`./sx`/proxychains4 |
 | `layers` | `[--json] [--test] [--start NAME] [--stop NAME]` | نقطه‌ی اتصال Tor/WARP/DNS/V2Ray، پورت باز، ms، کانفیگ‌های ترکیبی |
 | `warp` | `[--setup] [--force] [--start] [--stop] [--show] [--test]` | WARP رایگان: پروفایل WireGuard با wgcf یا SOCKS با warp-plus |
 | `selftest` | `[--quick] [--json] [--limit N]` | منابع + پروتکل‌ها + لایه‌ها + IP خروجی/ms همه‌ی کانفیگ‌ها |

@@ -37,7 +37,7 @@
 | محیط پایتون | همه‌ی ابزارهای پایتون فقط داخل `venv/` خود پروژه اجرا می‌شوند؛ هیچ پکیجی به پایتون سیستم اضافه نمی‌شود (بدون `pip install` سراسری و بدون `--break-system-packages`) |
 | باینری mihomo | داخل `bin/` خود پروژه است؛ چیزی در `/usr/bin` یا `/usr/local/bin` کپی نمی‌شود |
 | کانفیگ‌های proxychains4 | داخل `runtime/proxychains/` با فلگ `-f` استفاده می‌شوند؛ فایل `/etc/proxychains4.conf` سیستم **دست نمی‌خورد**. رَپِر پروژه فقط مسیر نسبی `-f` را حل می‌کند و بعد باینری واقعی `/usr/bin/proxychains4` را `exec` می‌کند |
-| دستورهای جهانی (به‌درخواست شما) | `install.sh` دستورهای `proxychains4`، `px`، `sx`، `proxbox`، `proxbox-update` و `opx` را در `/usr/local/bin` (با sudo) یا `~/.local/bin` لینک می‌کند و سیم‌لینک‌های سازگاری `~/proxbox` و `~/proxybox` را می‌سازد. `--no-global` این کار را رد می‌کند و `./uninstall.sh` حذفش می‌کند |
+| دستورهای جهانی (به‌درخواست شما) | `install.sh` دستورهای `proxychains4`، `px`، `sx`، `proxbox`، `proxbox-update`، `proxbox-web` و `opx` را در `/usr/local/bin` (با sudo) یا `~/.local/bin` لینک می‌کند و سیم‌لینک‌های سازگاری `~/proxbox` و `~/proxybox` را می‌سازد. `--no-global` این کار را رد می‌کند و `./uninstall.sh` حذفش می‌کند |
 | تغییرات سیستم‌سطح (فقط این‌ها) | ۱) پکیج apt سیستمی `proxychains4` اگر نبود نصب می‌شود ۲) اگر `install.sh` را با root/sudo اجرا کنید، فایل واحد `/etc/systemd/system/proxbox.service` ساخته می‌شود (با `uninstall.sh` حذف می‌شود) |
 | فایروال | نیازی به باز کردن هیچ پورتی نیست؛ همه‌چیز روی loopback است |
 
@@ -92,7 +92,8 @@ cd proxbox
 ```bash
 ./proxbox-cli status        # پورت‌ها + نود فعلی + سرعت (ms)، سریع‌ترین اول
 ./proxbox-cli configs       # همه‌ی فایل‌های کانفیگ + نود + سرعت (ms)
-./proxbox-cli protocols     # vless/reality/vmess/trojan/ss/... + سریع‌ترین ms
+./proxbox-cli protocols     # ss/vmess/vless/trojan/hysteria2/anytls/privoxy/burp/quic/pac/... + ms
+./proxbox-cli web           # پنل وب Django: همه پروتکل‌ها + ms روی http://SERVER_IP:8009/
 ./proxbox-cli layers        # وضعیت Tor/WARP/DNS tunnel/V2Ray (اختیاری)
 ./proxbox-cli selftest      # تست یک‌باره‌ی منابع/پروتکل‌ها/لایه‌ها/کانفیگ‌ها
 ./proxbox-cli list          # گروه‌ها + نود فعلی + سرعت (ms)
@@ -198,6 +199,8 @@ proxbox/
 | `./proxbox-cli update --offline` | فقط کش/seed را دوباره بارگذاری کن (بدون دانلود) |
 | `./proxbox-cli protocols` | تعداد نود هر پروتکل + سریع‌ترین ms اندازه‌گیری‌شده |
 | `./proxbox-cli protocols --test` | تست مجدد سلامت، سپس رتبه‌بندی هر پروتکل |
+| `./proxbox-cli web` | پنل وب Django روی پورت 8009: همه پروتکل‌ها/سرورها + ms (کمترین اول)، دکمه رفرش همه یا یک پروتکل |
+| `./web.sh` | همان پنل وب (میان‌بر؛ پس از نصب: `proxbox-web`) |
 | `./proxbox-cli layers` | Tor / WARP / DNS tunnel / V2Ray: پورت، باز/بسته، ms |
 | `./proxbox-cli layers --start tor` | اجرای `layers.tor.start_command` (یا warp-plus برای WARP) |
 | `./proxbox-cli warp --setup` | ثبت رایگان حساب Cloudflare WARP (پروفایل wgcf) |
@@ -232,12 +235,15 @@ proxbox/
 | `user_agent` | ⚠️ حیاتی: سایتمر پشت Cloudflare است؛ باید UA شبیه مرورگر باشد وگرنه 403 می‌گیرید |
 | `interval_seconds` | فاصله‌ی رفرش خودکار اشتراک (پیش‌فرض 1800 = هر ۳۰ دقیقه) |
 | `exclude_filter` | regex اسم نودهایی که حذف شوند؛ پیش‌فرض نودهای ایران. خالی بگذارید تا همه بمانند |
-| `protocols` | نوع لینک‌هایی که از این منبع نگه داشته شود (پیش‌فرض همه: ss/vmess/vless/trojan/hysteria2/tuic/anytls) |
+| `protocols` | نوع لینک‌هایی که از این منبع نگه داشته شود (پیش‌فرض همه: ss/vmess/vless/trojan/hysteria2/tuic/anytls/socks5/http/privoxy/burp/quic/pac) |
+| `default_protocol` | پروتکل خطوط ساده‌ی `host:port` (پیش‌فرض `http`؛ برای لیست Privoxy مثلاً `privoxy`) |
+| `label` | برچسب اجباری پروتکل برای همه‌ی نودهای این منبع (مثلاً `burp`) |
+| `ports` | فقط پورت‌های مجاز همین منبع (مثلاً `[8118]` برای Privoxy) |
 | `max_nodes` | سقف تعداد نود بعد از توزیع بین پروتکل‌ها (۰ = بی‌نهایت؛ پیش‌فرض ۲۰۰) |
 
 ### بخش `subscriptions` — چند منبع رایگان هم‌زمان
 هر آیتم یک provider مستقل در `runtime/providers/<name>.yaml` می‌سازد و در
-پروتکل‌های تجمیعی هم شرکت می‌کند. فایل پیش‌فرض settings.yaml ۹ منبع رایگان دارد.
+پروتکل‌های تجمیعی هم شرکت می‌کند. فایل پیش‌فرض settings.yaml ۱۷ منبع رایگان دارد.
 
 | فیلد | معنی |
 |---|---|
@@ -246,6 +252,8 @@ proxbox/
 | `interval_seconds` | بازه‌ی رفرش همین منبع |
 | `exclude_filter` | regex حذف نود برای همین منبع |
 | `protocols` | فیلتر نوع لینک همین منبع، مثلاً `[vless, trojan]` |
+| `default_protocol` | پروتکل خطوط ساده‌ی `host:port` این منبع |
+| `label` / `ports` | برچسب اجباری پروتکل و فیلتر پورت (برای لیست‌های Privoxy/Burp) |
 | `max_nodes` | سقف نود همین منبع (برای سبک‌ماندن health-check) |
 | `enabled` | `false` = موقتاً این منبع را رد کن |
 
@@ -254,12 +262,25 @@ proxbox/
 ### بخش `protocols` — providerهای رایگان هر پروتکل + کانفیگ مستقل
 | فیلد | معنی |
 |---|---|
-| `enabled` | پروتکل‌هایی که در `proto-<name>.yaml` جمع شوند (ss، vmess، vless، trojan، hysteria2، tuic، anytls) |
+| `enabled` | پروتکل‌هایی که در `proto-<name>.yaml` جمع شوند (ss، vmess، vless، trojan، hysteria2، tuic، anytls، socks5، http، privoxy، burp، quic، pac) |
 | `max_per_provider` | سقف نود هر `proto-*.yaml` (پیش‌فرض ۴۰۰) |
 | `standalone` | لیست `{name, protocol, port, socks_port, strategy}` — یک پورت محلی برای هر پروتکل |
 
-`reality` خودکار از زیرمجموعه‌ی نودهای VLESS دارای XTLS-Reality ساخته می‌شود
-(`proto-reality`). پورت‌های پیش‌فرض مستقل 1101-1108 (mixed) و 2101-2108 (SOCKS5) هستند.
+`reality` خودکار از زیرمجموعه‌ی نودهای VLESS دارای XTLS-Reality و `quic` از
+نودهای Hysteria2/TUIC/`type=quic` ساخته می‌شود. `privoxy`/`burp` پروکسی‌های
+HTTP با برچسب خودشان‌اند و `pac` از فایل‌های `FindProxyForURL` استخراج می‌شود.
+پورت‌های پیش‌فرض مستقل 1101-1114 (mixed) و 2101-2114 (SOCKS5) هستند.
+
+### بخش `web` — پنل وب Django
+| فیلد | معنی |
+|---|---|
+| `host` | آدرس bind (پیش‌فرض `0.0.0.0`؛ برای فقط خود سرور `127.0.0.1`) |
+| `port` | پورت TCP (پیش‌فرض `8009`؛ محدوده‌ی مجاز 1-65535 — عدد `80009` خارج از محدوده است، پس `8009` استفاده می‌شود) |
+| `secret` | رزرو برای استقرار پشت reverse proxy |
+
+اجرا: `./proxbox-cli web` یا `./web.sh` → `http://SERVER_IP:8009/`.
+دکمه‌های صفحه همه‌ی منابع را (یا فقط یک پروتکل را) در پس‌زمینه رفرش می‌کنند و
+ستون ID همان شناسه‌ی `./px ID` / `./sx ID` است.
 
 ### بخش `layers` و `chain_layers` — لایه‌های انتقال خارجی (اختیاری)
 | فیلد | معنی |
@@ -628,7 +649,7 @@ curl.exe --socks5-hostname 127.0.0.1:2081 https://api.ipify.org
 
 **آیا می‌توانم چند subscription داشته باشم؟** بله — کافی است در `settings.yaml`
 زیر `subscriptions:` چند منبع بنویسید (هر کدام provider مستقل + مشارکت در
-پروتکل‌ها). فایل پیش‌فرض ۹ منبع رایگان دارد؛ بدون تغییر کد، فقط
+پروتکل‌ها). فایل پیش‌فرض ۱۷ منبع رایگان دارد؛ بدون تغییر کد، فقط
 `./proxbox-cli setup` را اجرا کنید.
 
 **مصرف منابع؟** mihomo با چند صد نود و health-check حدوداً 30–120MB RAM

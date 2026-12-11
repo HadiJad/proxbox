@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ProxBox — پنل پروتکل‌ها و سرورهای رایگان</title>
+<style>
+  :root{
+    --bg:#07111c; --panel:#0d1c2c; --panel2:#12263a; --line:#1e3a52;
+    --text:#e6f1ff; --muted:#8ba8c4; --green:#38e08b; --yellow:#ffd166;
+    --red:#ff6b7a; --blue:#5ab0ff; --cyan:#55e6d8; --violet:#b392ff;
+    --shadow:0 18px 50px rgba(0,0,0,.35);
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:
+      radial-gradient(900px 500px at 85% -10%, rgba(90,176,255,.16), transparent 60%),
+      radial-gradient(700px 500px at 10% 0%, rgba(85,230,216,.10), transparent 55%),
+      var(--bg);
+    color:var(--text); font-family:"Vazirmatn","Segoe UI",Tahoma,system-ui,sans-serif;
+    min-height:100vh;
+  }
+  .mono{font-family:"JetBrains Mono","Fira Code",Consolas,monospace; direction:ltr}
+  .wrap{max-width:1500px;margin:0 auto;padding:26px 20px 70px}
+  header{display:flex;gap:16px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+  .brand{display:flex;gap:14px;align-items:center}
+  .logo{width:54px;height:54px;border-radius:16px;display:grid;place-items:center;
+    background:linear-gradient(145deg,#123752,#0b2237);border:1px solid var(--line);
+    box-shadow:var(--shadow);font-size:25px}
+  h1{font-size:clamp(20px,2.5vw,30px);margin:0;letter-spacing:.2px}
+  .sub{color:var(--muted);margin-top:5px;font-size:13px}
+  .pill{display:inline-flex;gap:7px;align-items:center;border:1px solid var(--line);
+    background:var(--panel);border-radius:999px;padding:7px 12px;font-size:12px;color:var(--muted)}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--muted);box-shadow:0 0 0 4px rgba(139,168,196,.12)}
+  .dot.ok{background:var(--green);box-shadow:0 0 0 4px rgba(56,224,139,.13)}
+  .dot.bad{background:var(--red);box-shadow:0 0 0 4px rgba(255,107,122,.13)}
+  .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:22px 0 16px;
+    background:rgba(13,28,44,.78);border:1px solid var(--line);border-radius:16px;padding:12px;box-shadow:var(--shadow)}
+  label.compact{display:flex;gap:7px;align-items:center;color:var(--muted);font-size:12px}
+  select,input[type=search]{
+    background:#091827;border:1px solid var(--line);color:var(--text);border-radius:10px;
+    padding:10px 12px;font-family:inherit;font-size:13px;outline:none;min-height:42px
+  }
+  select:focus,input[type=search]:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(90,176,255,.12)}
+  input[type=search]{min-width:250px;flex:1}
+  button{font-family:inherit;font-size:13px;border-radius:10px;border:1px solid var(--line);
+    background:var(--panel2);color:var(--text);padding:10px 14px;min-height:42px;cursor:pointer;transition:.15s}
+  button:hover{border-color:var(--blue);transform:translateY(-1px)}
+  button:disabled{opacity:.5;cursor:wait;transform:none}
+  button.primary{background:linear-gradient(135deg,#155c91,#177f74);border-color:#2d7c8a;font-weight:700}
+  button.ghost{background:transparent}
+  button.small{padding:5px 9px;min-height:auto;font-size:11px;border-radius:8px}
+  .spacer{flex:1}
+  .banner{border:1px solid rgba(255,107,122,.45);background:rgba(255,107,122,.09);
+    color:#ffd9de;padding:12px 15px;border-radius:12px;margin-bottom:14px;font-size:13px;line-height:1.9}
+  .banner.hide{display:none}
+  .jobbox{display:none;margin:0 0 16px;border:1px solid var(--line);background:var(--panel);
+    border-radius:14px;padding:13px 15px;font-size:12px;color:var(--muted)}
+  .jobbox.show{display:block}
+  .jobbox b{color:var(--text)}
+  .jobsteps{max-height:150px;overflow:auto;margin-top:8px;display:flex;flex-direction:column;gap:3px}
+  .jobsteps .mono{font-size:11px;color:#a9c4dd}
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:12px;margin-bottom:22px}
+  .card{background:linear-gradient(160deg,rgba(18,38,58,.95),rgba(10,24,38,.95));
+    border:1px solid var(--line);border-radius:15px;padding:14px;cursor:pointer;transition:.18s;position:relative;overflow:hidden}
+  .card:hover{border-color:var(--cyan);transform:translateY(-2px)}
+  .card.active{border-color:var(--green);box-shadow:0 0 0 2px rgba(56,224,139,.12)}
+  .card .proto{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .card h3{margin:0;font-size:17px;letter-spacing:.4px}
+  .card .count{font-size:11px;color:var(--muted);margin:7px 0 10px}
+  .card .best{font-size:23px;font-weight:800;color:var(--green);direction:ltr}
+  .card .best small{font-size:12px;color:var(--muted);font-weight:400}
+  .card .cmd{margin-top:9px;font-size:11px;color:var(--cyan);direction:ltr;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .badge{display:inline-block;border-radius:999px;padding:3px 8px;font-size:10px;font-weight:700;
+    border:1px solid var(--line);background:#0a1a2a;color:var(--muted);direction:ltr}
+  .badge.proto{color:var(--violet);border-color:rgba(179,146,255,.35)}
+  .badge.alive{color:var(--green);border-color:rgba(56,224,139,.35);background:rgba(56,224,139,.08)}
+  .badge.dead{color:var(--red);border-color:rgba(255,107,122,.35);background:rgba(255,107,122,.08)}
+  .badge.unknown{color:var(--yellow);border-color:rgba(255,209,102,.3);background:rgba(255,209,102,.07)}
+  section{margin-top:24px}
+  .section-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px;flex-wrap:wrap}
+  .section-head h2{font-size:17px;margin:0}
+  .hint{color:var(--muted);font-size:12px}
+  .table-wrap{overflow:auto;border:1px solid var(--line);border-radius:14px;background:var(--panel);box-shadow:var(--shadow)}
+  table{width:100%;border-collapse:collapse;font-size:12px;min-width:820px}
+  th,td{padding:10px 11px;border-bottom:1px solid rgba(30,58,82,.75);text-align:right;white-space:nowrap}
+  th{position:sticky;top:0;background:#0b1c2d;color:var(--muted);font-size:11px;z-index:1}
+  tbody tr:hover{background:rgba(90,176,255,.05)}
+  tr:last-child td{border-bottom:0}
+  td.node{max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ms{font-weight:800;direction:ltr;display:inline-block;min-width:62px;text-align:left}
+  .ms.fast{color:var(--green)} .ms.mid{color:var(--yellow)} .ms.slow{color:var(--red)} .ms.na{color:var(--muted)}
+  .cmd-cell{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--cyan);font-size:11px}
+  .copy{border:1px solid rgba(85,230,216,.25);background:rgba(85,230,216,.06);color:var(--cyan);
+    border-radius:8px;padding:4px 7px;font-size:10px;cursor:pointer;font-family:inherit;min-height:0}
+  .copy:hover{border-color:var(--cyan)}
+  .empty{padding:28px;text-align:center;color:var(--muted)}
+  .foot{margin-top:26px;border-top:1px solid var(--line);padding-top:16px;color:var(--muted);font-size:12px;line-height:2}
+  .kbd{font-family:Consolas,monospace;background:#091827;border:1px solid var(--line);
+    border-radius:6px;padding:2px 6px;color:var(--cyan);direction:ltr;display:inline-block}
+  @media(max-width:760px){
+    .wrap{padding:18px 12px 50px}
+    .toolbar{align-items:stretch}
+    input[type=search]{min-width:100%}
+    .spacer{display:none}
+    .cards{grid-template-columns:1fr 1fr}
+    th,td{padding:8px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="logo">🛰️</div>
+      <div>
+        <h1>ProxBox Web <span class="badge proto">v{{ version }}</span></h1>
+        <div class="sub">همه‌ی پروتکل‌ها و سرورهای رایگان با سرعت ms — مرتب‌شده از کمترین به بیشترین</div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <span class="pill"><span id="ctrlDot" class="dot"></span><span id="ctrlText">در حال بررسی mihomo...</span></span>
+      <span class="pill">پورت وب: <b class="mono">{{ web.port }}</b></span>
+    </div>
+  </header>
+
+  {% if error %}<div class="banner">خطا در خواندن تنظیمات: <span class="mono">{{ error }}</span></div>{% endif %}
+
+  <div class="toolbar">
+    <label class="compact">پروتکل
+      <select id="protocolSelect">
+        <option value="all">همه پروتکل‌ها</option>
+        {% for proto in protocols %}<option value="{{ proto }}">{{ proto }}</option>{% endfor %}
+      </select>
+    </label>
+    <button id="refreshBtn" class="primary">↻ بروزرسانی و تست سرورها</button>
+    <button id="reloadBtn" class="ghost">⟳ بازخوانی</button>
+    <div class="spacer"></div>
+    <label class="compact"><input type="checkbox" id="autoBox"> بروزرسانی خودکار ۳۰ ثانیه</label>
+    <input type="search" id="searchBox" placeholder="جستجو در نام سرور، IP، پروتکل...">
+  </div>
+
+  <div id="jobBox" class="jobbox">
+    <b>وضعیت بروزرسانی:</b> <span id="jobStatus">-</span>
+    <div class="jobsteps" id="jobSteps"></div>
+  </div>
+
+  <div id="cards" class="cards"></div>
+
+  <section>
+    <div class="section-head">
+      <h2>کانفیگ‌ها / ID های قابل استفاده با px و sx</h2>
+      <span class="hint">ستون ID همان شماره‌ای است که در <span class="kbd">./px 1</span> و <span class="kbd">./sx 1</span> استفاده می‌شود.</span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th><th>نام</th><th>پروتکل</th><th>mixed</th><th>socks</th>
+            <th>استراتژی</th><th>ms</th><th>وضعیت</th><th>نود فعلی</th><th>دستور</th>
+          </tr>
+        </thead>
+        <tbody id="taskBody"><tr><td colspan="10" class="empty">در حال بارگذاری...</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <h2>همه سرورها بر اساس ms</h2>
+      <span class="hint" id="serverCount"></span>    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>رتبه</th><th>ID (px/sx)</th><th>پروتکل</th><th>نام سرور</th><th>Server</th>
+            <th>Provider</th><th>نوع</th><th>ms</th><th>وضعیت</th>
+          </tr>
+        </thead>
+        <tbody id="serverBody"><tr><td colspan="9" class="empty">در حال بارگذاری...</td></tr></tbody>
+      </table>
+    </div>
+    <div style="text-align:center;margin-top:12px">
+      <button id="moreBtn" class="ghost" style="display:none">نمایش سرورهای بیشتر</button>
+    </div>
+  </section>
+
+  <div class="foot">
+    <div>اجرای وب: <span class="kbd">./proxbox-cli web</span> یا <span class="kbd">./web.sh</span> — آدرس: <span class="kbd">http://SERVER_IP:{{ web.port }}/</span></div>
+    <div>استفاده از یک پروتکل/کانفیگ: <span class="kbd">./px &lt;ID&gt; command</span> — <span class="kbd">./sx &lt;ID&gt; command</span> — <span class="kbd">proxychains4 -f runtime/proxychains/&lt;name&gt;.conf command</span></div>
+    <div>دکمه بروزرسانی، منابع رایگان را دوباره دانلود می‌کند، provider پروتکل انتخابی را در mihomo reload می‌کند و همه‌ی نودها را health-check می‌کند؛ نتیجه از کمترین ms مرتب نمایش داده می‌شود.</div>
+  </div>
+</div>
+
+<script>
+const CSRF = "{{ csrf_token }}";
+const state = {
+  protocol: "all",
+  data: null,
+  search: "",
+  shown: 400,
+  auto: false,
+  autoTimer: null,
+  jobTimer: null,
+  busy: false
+};
+const $ = (sel) => document.querySelector(sel);
+const esc = (value) => String(value == null ? "" : value)
+  .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+  .replaceAll('"', "&quot;").replaceAll("'", "&#039;");
+
+function msHtml(ms) {
+  const n = Number(ms || 0);
+  if (n > 0) {
+    const cls = n < 250 ? "fast" : n < 700 ? "mid" : "slow";
+    return `<span class="ms ${cls}">${n} <small>ms</small></span>`;
+  }
+  return `<span class="ms na">—</span>`;
+}
+function statusBadge(status) {
+  const map = {alive:"alive", dead:"dead", unknown:"unknown"};
+  const label = status === "alive" ? "زنده" : status === "dead" ? "مرده" : "نامعلوم";
+  return `<span class="badge ${map[status] || "unknown"}">${label}</span>`;
+}
+function copyButton(text) {
+  return text ? `<button class="copy" data-copy="${esc(text)}">copy</button>` : "";
+}
+
+async function load(keepScroll) {
+  try {
+    const res = await fetch(`/api/servers?protocol=${encodeURIComponent(state.protocol)}`, {cache:"no-store"});
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || "خطا");
+    state.data = data;
+    state.shown = 400;
+    render(keepScroll);
+  } catch (err) {
+    $("#serverBody").innerHTML = `<tr><td colspan="9" class="empty">خطا در دریافت داده: ${esc(err.message)}</td></tr>`;
+    $("#taskBody").innerHTML = `<tr><td colspan="10" class="empty">خطا در دریافت داده: ${esc(err.message)}</td></tr>`;
+  }
+}
+
+function render(keepScroll) {
+  const data = state.data || {protocols:[], servers:[], tasks:[], controller:false, error:null};
+  const dot = $("#ctrlDot"), text = $("#ctrlText");
+  dot.className = "dot " + (data.controller ? "ok" : "bad");
+  text.textContent = data.controller ? "mihomo متصل است" : "mihomo در دسترس نیست (ms نامعلوم)";
+
+  renderCards(data.protocols || []);
+  renderTasks(data.tasks || []);
+  renderServers();
+  if (!keepScroll) window.scrollTo({top: 0, behavior: "smooth"});
+}
+
+function renderCards(protocols) {
+  const box = $("#cards");
+  box.innerHTML = protocols.map((p) => {
+    const active = state.protocol === p.name ? " active" : "";
+    const cmd = p.px || "";
+    return `<div class="card${active}" data-protocol="${esc(p.name)}">
+      <div class="proto">
+        <h3>${esc(p.name)}</h3>
+        <span class="badge proto">${esc(p.provider)}</span>
+      </div>
+      <div class="count">${p.nodes} نود — ${p.alive} زنده${p.task_id ? ` — ID: ${p.task_id}` : ""}</div>
+      <div class="best">${p.fastest > 0 ? p.fastest : "—"} <small>ms</small></div>
+      <div class="cmd mono">${esc(cmd || "کانفیگ مستقل ندارد")}</div>
+    </div>`;
+  }).join("") || `<div class="empty" style="grid-column:1/-1">هیچ پروتکلی تعریف نشده است.</div>`;
+  box.querySelectorAll(".card").forEach((card) => {
+    card.addEventListener("click", () => {
+      state.protocol = card.dataset.protocol;
+      $("#protocolSelect").value = state.protocol;
+      load();
+    });
+  });
+}
+
+function renderTasks(tasks) {
+  const body = $("#taskBody");
+  if (!tasks.length) {
+    body.innerHTML = `<tr><td colspan="10" class="empty">کانفیگی موجود نیست.</td></tr>`;
+    return;
+  }
+  body.innerHTML = tasks.map((t) => `<tr>
+      <td><span class="badge">${t.id}</span></td>
+      <td class="mono">${esc(t.name)}</td>
+      <td><span class="badge proto">${esc(t.protocol)}</span></td>
+      <td class="mono">${esc(t.mixed_port)}</td>
+      <td class="mono">${esc(t.socks_port || "—")}</td>
+      <td class="mono">${esc(t.strategy)}</td>
+      <td>${msHtml(t.delay)}</td>
+      <td>${statusBadge(t.status)}</td>
+      <td class="node mono" title="${esc(t.node)}">${esc(t.node || "-")}</td>
+      <td class="cmd-cell" title="${esc(t.px + " | " + t.sx)}">
+        <span class="mono">${esc(t.px)}</span> ${copyButton(t.px)}
+        ${t.sx ? `<span class="mono">${esc(t.sx)}</span> ${copyButton(t.sx)}` : ""}
+      </td>
+    </tr>`).join("");
+}
+
+function filteredServers() {
+  const data = state.data || {servers:[]};
+  const q = state.search.trim().toLowerCase();
+  let rows = data.servers || [];
+  if (q) {
+    rows = rows.filter((r) => [r.name, r.server, r.protocol, r.provider, r.type, String(r.port)]
+      .some((v) => String(v || "").toLowerCase().includes(q)));
+  }
+  return rows;
+}
+
+function renderServers() {
+  const body = $("#serverBody");
+  const all = filteredServers();
+  const rows = all.slice(0, state.shown);
+  $("#serverCount").textContent = `${all.length} سرور (${(state.data && state.data.total_servers) || all.length} کل) — مرتب‌شده از کمترین ms`;
+  $("#moreBtn").style.display = all.length > state.shown ? "inline-block" : "none";
+  if (!rows.length) {
+    body.innerHTML = `<tr><td colspan="9" class="empty">سروری با این فیلتر پیدا نشد.</td></tr>`;
+    return;
+  }
+  body.innerHTML = rows.map((r) => `<tr>
+      <td class="mono">${r.rank}</td>
+      <td><span class="badge" title="label: ${esc(r.id)}">${r.task_id ? esc(r.task_id) : "—"}</span></td>
+      <td><span class="badge proto">${esc(r.protocol)}</span></td>
+      <td class="node" title="${esc(r.name)}">${esc(r.name)}</td>
+      <td class="mono">${esc(r.server || "—")}${r.port ? ":" + esc(r.port) : ""}</td>
+      <td class="mono">${esc(r.provider)}</td>
+      <td class="mono">${esc(r.type)}</td>
+      <td>${msHtml(r.delay)}</td>
+      <td>${statusBadge(r.status)}</td>
+    </tr>`).join("");
+}
+
+function jobBox(show) {
+  $("#jobBox").classList.toggle("show", show);
+}
+function renderJob(job) {
+  $("#jobStatus").textContent = `${job.status} — پروتکل: ${job.protocol}`;
+  const steps = (job.steps || []).slice(-40).map((s) =>
+    `<div class="mono">[${esc(s.time)}] ${esc(s.message)}</div>`).join("");
+  $("#jobSteps").innerHTML = steps || `<div class="mono">در حال شروع...</div>`;
+}
+async function pollJob(jobId) {
+  clearInterval(state.jobTimer);
+  state.jobTimer = setInterval(async () => {
+    try {
+      const res = await fetch(`/api/refresh/status?job=${encodeURIComponent(jobId)}`, {cache:"no-store"});
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || "job");
+      renderJob(data.job);
+      if (data.job.status !== "running") {
+        clearInterval(state.jobTimer);
+        state.jobTimer = null;
+        state.busy = false;
+        $("#refreshBtn").disabled = false;
+        $("#refreshBtn").textContent = "↻ بروزرسانی و تست سرورها";
+        await load();
+      }
+    } catch (err) {
+      clearInterval(state.jobTimer);
+      state.jobTimer = null;
+      state.busy = false;
+      $("#refreshBtn").disabled = false;
+      $("#refreshBtn").textContent = "↻ بروزرسانی و تست سرورها";
+      $("#jobStatus").textContent = "خطا: " + err.message;
+    }
+  }, 1200);
+}
+
+async function refreshSelected() {
+  if (state.busy) return;
+  state.busy = true;
+  $("#refreshBtn").disabled = true;
+  $("#refreshBtn").textContent = "در حال بروزرسانی...";
+  jobBox(true);
+  $("#jobStatus").textContent = "در حال ارسال درخواست...";
+  $("#jobSteps").innerHTML = "";
+  try {
+    const res = await fetch("/api/refresh", {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "X-CSRFToken": CSRF},
+      body: JSON.stringify({protocol: state.protocol})
+    });
+    const data = await res.json();
+    if (!data.ok && !data.job) throw new Error(data.error || "خطا");
+    if (data.job) {
+      renderJob(data.job);
+      pollJob(data.job.id);
+    } else {
+      throw new Error(data.error || "خطا");
+    }
+  } catch (err) {
+    state.busy = false;
+    $("#refreshBtn").disabled = false;
+    $("#refreshBtn").textContent = "↻ بروزرسانی و تست سرورها";
+    $("#jobStatus").textContent = "خطا: " + err.message;
+  }
+}
+
+function initAuto() {
+  clearInterval(state.autoTimer);
+  if (state.auto && !state.busy) {
+    state.autoTimer = setInterval(() => { if (!state.busy) load(true); }, 30000);
+  }
+}
+
+$("#protocolSelect").addEventListener("change", (event) => {
+  state.protocol = event.target.value;
+  load();
+});
+$("#refreshBtn").addEventListener("click", refreshSelected);
+$("#reloadBtn").addEventListener("click", () => load(true));
+$("#moreBtn").addEventListener("click", () => { state.shown += 600; renderServers(); });
+$("#autoBox").addEventListener("change", (event) => { state.auto = event.target.checked; initAuto(); });
+$("#searchBox").addEventListener("input", (event) => {
+  state.search = event.target.value;
+  state.shown = 400;
+  renderServers();
+});
+document.addEventListener("click", async (event) => {
+  const btn = event.target.closest("[data-copy]");
+  if (!btn) return;
+  event.stopPropagation();
+  try {
+    await navigator.clipboard.writeText(btn.dataset.copy);
+    const old = btn.textContent;
+    btn.textContent = "copied";
+    setTimeout(() => { btn.textContent = old; }, 900);
+  } catch (err) {
+    const range = document.createRange();
+    range.selectNodeContents(btn);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+});
+
+load();
+</script>
+</body>
+</html>

@@ -29,9 +29,12 @@ from .paths import PROVIDERS_DIR, SEEDS_DIR, ensure_dirs
 from .protocols import (
     decode_subscription_body,
     dedupe,
+    is_quic,
     is_reality,
     parse_subscription,
     parse_uri,
+    protocol_matches,
+    protocol_of,
     sanitize_proxy,
 )
 from .settings import (
@@ -111,14 +114,18 @@ def _yaml_proxies(body: str) -> list[dict] | None:
     return proxies
 
 
-def _apply_filter(proxies: list[dict], exclude_filter: str) -> list[dict]:
+def _apply_filter(proxies: list[dict], exclude_filter: str = "", ports=None) -> list[dict]:
+    out = proxies
+    if ports:
+        allowed = {int(p) for p in ports}
+        out = [p for p in out if int(p.get("port") or 0) in allowed]
     if not exclude_filter:
-        return proxies
+        return out
     try:
         rx = re.compile(exclude_filter)
     except re.error:
         rx = re.compile(re.escape(exclude_filter))
-    return [p for p in proxies if not rx.search(p.get("name", ""))]
+    return [p for p in out if not rx.search(p.get("name", ""))]
 
 
 def _cap_proxies(proxies: list[dict], max_nodes: int) -> list[dict]:
@@ -127,7 +134,7 @@ def _cap_proxies(proxies: list[dict], max_nodes: int) -> list[dict]:
         return proxies
     groups: dict[str, list[dict]] = {}
     for proxy in proxies:
-        groups.setdefault(proxy["type"], []).append(proxy)
+        groups.setdefault(protocol_of(proxy), []).append(proxy)
     per_type = max(15, max_nodes // max(1, len(groups)))
     out: list[dict] = []
     leftovers: list[dict] = []
@@ -144,14 +151,22 @@ def body_to_proxies(
     exclude_filter: str = "",
     protocols: list[str] | tuple[str, ...] | None = None,
     max_nodes: int = 0,
+    plain_scheme: str = "http",
+    label: str = "",
+    ports: list[int] | tuple[int, ...] | None = None,
 ) -> list[dict]:
     """Turn a subscription body (Clash YAML or share-link list) into proxies."""
     wanted = {str(p).lower() for p in (protocols or FETCH_PROTOCOLS) if p != "reality"}
     proxies = _yaml_proxies(body)
     if proxies is None:
-        proxies = parse_subscription(body, tuple(wanted))
-    proxies = [p for p in proxies if p["type"] in wanted]
-    proxies = _apply_filter(proxies, exclude_filter)
+        proxies = parse_subscription(body, tuple(wanted), plain_scheme=plain_scheme)
+    if label:
+        # A source can force one protocol label (e.g. a Burp-compatible HTTP
+        # list).  The wire type stays "http"/"socks5" so mihomo can use it.
+        for proxy in proxies:
+            proxy["protocol"] = label
+    proxies = [p for p in proxies if protocol_matches(p, wanted)]
+    proxies = _apply_filter(proxies, exclude_filter, ports)
     proxies = _cap_proxies(proxies, max_nodes)
     return dedupe(proxies)
 
@@ -214,11 +229,16 @@ def rebuild_protocol_providers(s: dict) -> dict[str, int]:
     for src in subscription_sources(s):
         for proxy in _load_provider(provider_file(src["name"])):
             ptype = str(proxy.get("type") or "").lower()
-            bucket = f"proto-{ptype}"
-            if bucket in buckets:
-                buckets[bucket].append(proxy)
-            if is_reality(proxy) and "proto-reality" in buckets:
-                buckets["proto-reality"].append(proxy)
+            label = protocol_of(proxy)
+            labels = {ptype, label}
+            if is_reality(proxy):
+                labels.add("reality")
+            if is_quic(proxy):
+                labels.add("quic")
+            for item in labels:
+                bucket = f"proto-{item}"
+                if bucket in buckets:
+                    buckets[bucket].append(proxy)
 
     counts: dict[str, int] = {}
     for name, items in buckets.items():
@@ -256,25 +276,42 @@ def refresh_sources(
     settings: dict,
     timeout: int = 30,
     offline: bool = False,
+    only_names: set[str] | list[str] | tuple[str, ...] | None = None,
+    progress=None,
 ) -> list[dict]:
     """Download every configured source and rewrite its local provider file.
 
     A failed source never destroys its previous cache — the old file stays.
     In offline mode nothing is downloaded; cached/seed files are used.
+    ``only_names`` restricts the refresh to the given provider/source names
+    (used by the dashboard's per-protocol refresh button).
+    ``progress(result)`` is called after every source (dashboard live status).
     Returns one result dict per source: {name, ok, nodes, error, offline}.
     """
     ensure_dirs()
     PROVIDERS_DIR.mkdir(parents=True, exist_ok=True)
     if offline:
         restore_seeds(settings)
+    wanted_names = {str(n) for n in only_names} if only_names else None
 
-    results = []
+    results: list[dict] = []
+
+    def record(result: dict) -> None:
+        results.append(result)
+        if progress is not None:
+            try:
+                progress(result)
+            except Exception:  # noqa: BLE001 — progress reporting must never break a refresh
+                pass
+
     for src in subscription_sources(settings):
+        if wanted_names is not None and src["name"] not in wanted_names:
+            continue
         if offline:
             path = provider_file(src["name"])
             nodes = count_provider(path)
             if nodes > 0:
-                results.append(
+                record(
                     {
                         "name": src["name"],
                         "ok": True,
@@ -285,7 +322,7 @@ def refresh_sources(
                     }
                 )
             else:
-                results.append(
+                record(
                     {
                         "name": src["name"],
                         "ok": False,
@@ -302,11 +339,14 @@ def refresh_sources(
                 exclude_filter=src.get("exclude_filter", ""),
                 protocols=src.get("protocols"),
                 max_nodes=src.get("max_nodes", 0),
+                plain_scheme=src.get("default_protocol", "http"),
+                label=src.get("label", ""),
+                ports=src.get("ports"),
             )
             if not proxies:
                 raise RuntimeError("no usable proxy parsed from source")
             path = write_provider_file(src["name"], proxies)
-            results.append(
+            record(
                 {
                     "name": src["name"],
                     "ok": True,
@@ -316,9 +356,7 @@ def refresh_sources(
                 }
             )
         except Exception as e:  # noqa: BLE001
-            results.append(
-                {"name": src["name"], "ok": False, "nodes": 0, "error": str(e)}
-            )
+            record({"name": src["name"], "ok": False, "nodes": 0, "error": str(e)})
 
     # Keep the protocol providers in sync even when every download failed or
     # when running completely offline.
@@ -346,7 +384,8 @@ def source_summary(settings: dict, offline: bool = False, timeout: int = 30) -> 
     by_type: dict[str, int] = {}
     countries: dict[str, int] = {}
     for p in proxies:
-        by_type[p["type"]] = by_type.get(p["type"], 0) + 1
+        label = protocol_of(p) or p["type"]
+        by_type[label] = by_type.get(label, 0) + 1
         key = p["name"].strip()[:24]
         countries[key] = countries.get(key, 0) + 1
     return {

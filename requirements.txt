@@ -2,3 +2,5 @@
 requests>=2.31,<3
 PyYAML>=6.0,<7
 PySocks>=1.7.1,<2
+# Web dashboard (./proxbox-cli web / ./web.sh)
+Django>=5.2,<7

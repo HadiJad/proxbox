@@ -43,7 +43,7 @@ your tools ───┼── proxychains4 -f runtime/proxychains/task2-fastest.
 | Python environment | All tooling runs inside the project's own `venv/`; no packages are added to the system Python (no global pip, no `--break-system-packages`) |
 | mihomo binary | Lives in `bin/` inside the project; nothing is copied to `/usr/bin` or `/usr/local/bin` |
 | proxychains configs | Generated per task under `runtime/proxychains/` and used with `-f`; the system `/etc/proxychains4.conf` is **never touched**. The project wrapper only resolves project-relative `-f` paths and then `exec`s the real `/usr/bin/proxychains4` |
-| Global commands (explicitly requested) | `install.sh` links `proxychains4`, `px`, `sx`, `proxbox`, `proxbox-update`, `opx` into `/usr/local/bin` (with sudo) or `~/.local/bin`, and creates `~/proxbox` + `~/proxybox` compatibility symlinks. `--no-global` skips this; `./uninstall.sh` removes it |
+| Global commands (explicitly requested) | `install.sh` links `proxychains4`, `px`, `sx`, `proxbox`, `proxbox-update`, `proxbox-web`, `opx` into `/usr/local/bin` (with sudo) or `~/.local/bin`, and creates `~/proxbox` + `~/proxybox` compatibility symlinks. `--no-global` skips this; `./uninstall.sh` removes it |
 | System-level changes (only these) | 1) the apt package `proxychains4` is installed if missing, 2) when `install.sh` runs with root/sudo, one unit file `/etc/systemd/system/proxbox.service` is created (removed by `uninstall.sh`) |
 | Firewall | Nothing to open; everything stays on loopback |
 
@@ -103,7 +103,8 @@ The bundled `bin/mihomo` binary and a prepared `./venv` are required offline.
 ```bash
 ./proxbox-cli status        # ports + current node + latency (ms), fastest first
 ./proxbox-cli configs       # every config file + node + latency (ms)
-./proxbox-cli protocols     # vless/reality/vmess/trojan/ss/... + fastest ms
+./proxbox-cli protocols     # ss/vmess/vless/trojan/hysteria2/anytls/privoxy/burp/quic/pac/... + ms
+./proxbox-cli web           # Django dashboard: every protocol + ms on http://SERVER_IP:8009/
 ./proxbox-cli layers        # Tor/WARP/DNS tunnel/V2Ray status (optional)
 ./proxbox-cli selftest      # one-shot test of sources/protocols/layers/configs
 ./proxbox-cli list          # groups + selected node + latency (ms)
@@ -197,6 +198,8 @@ proxbox/
 | `./proxbox-cli update --offline` | reload cached/seed providers without downloading |
 | `./proxbox-cli protocols` | per-protocol node counts + fastest measured latency (ms) |
 | `./proxbox-cli protocols --test` | re-run health checks, then show the fastest per protocol |
+| `./proxbox-cli web` | Django dashboard on port 8009: every protocol/server + ms (lowest first), refresh-all/refresh-protocol buttons |
+| `./web.sh` | same dashboard (global command after install: `proxbox-web`) |
 | `./proxbox-cli layers` | Tor / WARP / DNS tunnel / V2Ray: endpoint, open port, ms |
 | `./proxbox-cli layers --start tor` | run `layers.tor.start_command` (or warp-plus for WARP) |
 | `./proxbox-cli warp --setup` | register a free Cloudflare WARP account (wgcf profile) |
@@ -225,12 +228,15 @@ proxbox/
 | `user_agent` | ⚠️ critical: Shadowmere sits behind Cloudflare — a browser-like UA is required or you get 403 |
 | `interval_seconds` | how often the subscription is refreshed (default 1800 = every 30 min) |
 | `exclude_filter` | regex of node names to drop (default drops Iran nodes; set to "" to keep all) |
-| `protocols` | link types to keep from this source (default: all of ss/vmess/vless/trojan/hysteria2/tuic/anytls) |
+| `protocols` | link types to keep from this source (default: all of ss/vmess/vless/trojan/hysteria2/tuic/anytls/socks5/http/privoxy/burp/quic/pac) |
+| `default_protocol` | protocol for plain `host:port` lines (default `http`; use `privoxy` for a Privoxy list) |
+| `label` | force one protocol label for every node from this source (e.g. `burp`) |
+| `ports` | only keep these destination ports (e.g. `[8118]` for Privoxy) |
 | `max_nodes` | cap after balancing across protocols (0 = unlimited; default 200) |
 
 ### `subscriptions` — several free sources at once
 Each entry becomes its own mihomo file-provider **and** feeds the per-protocol
-providers. The default `settings.yaml` ships nine free sources.
+providers. The default `settings.yaml` ships seventeen free sources.
 
 | Field | Meaning |
 |---|---|
@@ -239,6 +245,8 @@ providers. The default `settings.yaml` ships nine free sources.
 | `interval_seconds` | refresh period for this source |
 | `exclude_filter` | per-source regex of node names to drop |
 | `protocols` | per-source link-type filter, e.g. `[vless, trojan]` |
+| `default_protocol` | protocol for plain `host:port` lines in this source |
+| `label` / `ports` | forced protocol label and port filter (Privoxy/Burp lists) |
 | `max_nodes` | per-source node cap (keeps health checks practical) |
 | `enabled` | set `false` to temporarily skip a source |
 
@@ -247,13 +255,26 @@ When `subscriptions:` is non-empty it replaces the single `subscription:` block.
 ### `protocols` — free protocol providers + standalone configs
 | Field | Meaning |
 |---|---|
-| `enabled` | protocols to aggregate into `proto-<name>.yaml` (ss, vmess, vless, trojan, hysteria2, tuic, anytls) |
+| `enabled` | protocols to aggregate into `proto-<name>.yaml` (ss, vmess, vless, trojan, hysteria2, tuic, anytls, socks5, http, privoxy, burp, quic, pac) |
 | `max_per_provider` | node cap for each `proto-*.yaml` (default 400) |
 | `standalone` | list of `{name, protocol, port, socks_port, strategy}` — one local port per protocol |
 
 `reality` is generated automatically as the subset of VLESS nodes carrying
-XTLS-Reality parameters (`proto-reality`). The default standalone ports are
-1101-1108 (mixed) and 2101-2108 (SOCKS5).
+XTLS-Reality parameters (`proto-reality`); `quic` is the Hysteria2/TUIC/VLESS
+`type=quic` subset. `privoxy`/`burp` are HTTP proxies kept under their own label;
+`pac` nodes are extracted from `FindProxyForURL` files. The default standalone
+ports are 1101-1114 (mixed) and 2101-2114 (SOCKS5).
+
+### `web` — Django dashboard
+| Field | Meaning |
+|---|---|
+| `host` | bind address (default `0.0.0.0`; use `127.0.0.1` for local-only) |
+| `port` | TCP port (default `8009`; valid range 1-65535 — `80009` is outside it, so use `8009`) |
+| `secret` | reserved for deployment behind a TLS reverse proxy |
+
+Run `./proxbox-cli web` or `./web.sh` → `http://SERVER_IP:8009/`.
+The buttons refresh all sources (or a single protocol) in the background; the
+ID column is the same ID used by `./px ID` / `./sx ID`.
 
 ### `layers` and `chain_layers` — optional external transports
 | Field | Meaning |
@@ -573,7 +594,7 @@ sing-box would need an external converter script for that.
 
 **Can I have several subscriptions?** Yes — list them under `subscriptions:`
 in `settings.yaml` (each becomes its own provider and also feeds the
-per-protocol files). The shipped file already uses nine free sources; add or
+per-protocol files). The shipped file already uses seventeen free sources; add or
 remove entries and run `./proxbox-cli setup`. No code changes are needed.
 
 **Resource usage?** Roughly 30–120 MB RAM for mihomo with a few hundred nodes
