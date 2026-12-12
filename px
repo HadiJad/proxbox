@@ -73,7 +73,7 @@ usage: px <task|port|index> <command> [args...]
     - px and proxychains4 work INSIDE WSL only (LD_PRELOAD).
     - from Windows use the same mixed port directly, e.g. FoxyProxy ->
       HTTP 127.0.0.1:1081, or:  curl.exe -x http://127.0.0.1:1081 URL
-    - see README.en.md section 11 / README.fa.md بخش ۱۱
+    - see README.en.md section 11 / README.fa.md section 11
 
 $(configs_table)
 EOF

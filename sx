@@ -70,7 +70,7 @@ usage: sx <task|port|index> <command> [args...]
     - sx works INSIDE WSL only (Unix environment variables).
     - from Windows use the same SOCKS5 port directly, e.g. FoxyProxy ->
       SOCKS5 127.0.0.1:2081, or:  curl.exe --socks5-hostname 127.0.0.1:2081 URL
-    - see README.en.md section 11 / README.fa.md بخش ۱۱
+    - see README.en.md section 11 / README.fa.md section 11
 
 $(configs_table)
 EOF

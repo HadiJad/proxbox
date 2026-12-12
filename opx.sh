@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ============================================================================
 #  opx — run OpenCode through a ProxBox task's proxy port (one-shot, not permanent)
-#  اجرای OpenCode از طریق پورت پروکسیِ یک تسک در ProxBox (فقط برای همین یک اجرا)
+#  Run OpenCode through a ProxBox task's proxy port (this run only)
 #
 #  Nothing is written to ~/.bashrc or anywhere else. Only THIS single run of
 #  opencode is routed through the proxy. Plain "opencode" still uses the
-#  server's real IP.  /  هیچ چیز دائمی نمی‌شود؛ فقط همین اجرا از پروکسی می‌رود.
+#  server's real IP.
 #
-#  Usage / نحوه استفاده:
+#  Usage:
 #      opx task1-eu                    # TUI through task1-eu port (:1081)
 #      opx task2-fastest               # TUI through task2-fastest port (:1082)
 #      opx task3-manual                # TUI through task3-manual port (:1083)
@@ -32,7 +32,7 @@ if [ -z "$TASK" ]; then
 fi
 shift
 
-# ---- locate the ProxBox project / پیدا کردن مسیر پروژه ----
+# ---- locate the ProxBox project ----
 SELF="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"
 SCRIPT_DIR="$(cd "$(dirname "$SELF")" && pwd)"
 PROXBOX_DIR_CANDIDATES=(

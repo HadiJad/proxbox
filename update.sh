@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 #  ProxBox self-updater
-#  به‌روزرسانی خودکار پروژه ProxBox
+#  Automatic ProxBox project updater
 #
 #  What it does:
 #    1. `git fetch` and reports how many commits you are behind

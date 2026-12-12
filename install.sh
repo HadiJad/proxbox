@@ -383,16 +383,16 @@ fi
 
 # ---------------------------------------------------------------- summary
 if [ "$REFRESH" -eq 1 ]; then
-  TITLE_FA="بروزرسانی کامل شد — Update / refresh complete"
+  TITLE="Update / refresh complete"
 else
-  TITLE_FA="نصب کامل شد — Installation complete"
+  TITLE="Installation complete"
 fi
 cat <<SUMMARY
 
 ======================================================================
-  ${TITLE_FA} (ProxBox v1.1.0)
+  ${TITLE} (ProxBox v1.1.0)
 ======================================================================
-  استفاده از هر جای سرور | works from ANY directory (global commands):
+  Use from ANY directory (global commands):
 
     proxychains4 -f runtime/proxychains/task1-eu.conf curl https://api.ipify.org
     proxychains4 -f task1-eu.conf curl https://api.ipify.org
@@ -400,7 +400,7 @@ cat <<SUMMARY
     ~/proxybox/proxychains4 -f runtime/proxychains/task1-eu.conf curl ...
     proxychains4 --help-tasks
 
-  میان‌برهای آماده | generated shortcuts (tasks 1081+, protocols 1101+):
+  Generated shortcuts (tasks 1081+, protocols 1101+):
 
     px 1 curl https://api.ipify.org         # proxychains4, task 1
     sx 2 curl https://api.ipify.org         # SOCKS5 env,     task 2
@@ -409,59 +409,59 @@ cat <<SUMMARY
     px -l                                   # tasks + current node + ms
     ./proxbox-cli run task3-manual -- curl https://api.ipify.org
 
-  پنل وب (Django) | web dashboard:
+  Web dashboard (Django):
     ./proxbox-cli web                 # http://SERVER_IP:8009/
     ./web.sh                          # same (global: proxbox-web)
-    # همه پروتکل‌ها + ms (کمترین اول)، دکمه بروزرسانی همه/یک پروتکل
-    # ID هر کانفیگ برای ./px ID و ./sx ID و proxychains4 نمایش داده می‌شود
+    # all protocols + ms (fastest first), refresh-all / refresh-one button
+    # each config's ID is shown for ./px ID, ./sx ID and proxychains4
 
-  پروتکل‌های رایگان + لایه‌ها | free protocols + optional layers:
+  Free protocols + layers:
     ./proxbox-cli protocols          # ss/vmess/vless/trojan/hysteria2/tuic/
                                      # anytls/privoxy/burp/quic/pac/http/... + ms
-    ./proxbox-cli protocols --test   # تازه‌سازی سلامت و رتبه‌بندی با ms
-    ./proxbox-cli layers             # Tor/WARP/DNS/V2Ray: وضعیت پورت و ms
-    ./proxbox-cli warp --setup       # پروفایل رایگان WARP (WireGuard)
-    ./proxbox-cli selftest           # تست کامل منابع/پروتکل‌ها/لایه‌ها/کانفیگ‌ها
-    ./proxbox-cli configs            # همه کانفیگ‌ها + نود فعلی + ms
-    #Tor: sudo apt install tor  |  V2Ray/DNS: SOCKS محلی روی پورت تنظیم‌شده
-    #زنجیره‌کردن همه‌ی کانفیگ‌ها از یک لایه: chain_layers: [tor] در settings.yaml
+    ./proxbox-cli protocols --test   # refresh health + ranking with ms
+    ./proxbox-cli layers             # Tor/WARP/DNS/V2Ray: port status + ms
+    ./proxbox-cli warp --setup       # free WARP profile (WireGuard)
+    ./proxbox-cli selftest           # full selftest of sources/protocols/layers/configs
+    ./proxbox-cli configs            # all configs + current node + ms
+    # Tor: sudo apt install tor  |  V2Ray/DNS: local SOCKS on the configured port
+    # chain all configs through a layer: chain_layers: [tor] in settings.yaml
 
-  نصب آفلاین | offline install (no internet):
+  Offline install (no internet):
     ./install.sh --offline           # seeds/providers/ + ./venv
-    ./proxbox-cli setup --offline    # بازسازی کانفیگ‌ها فقط از کش/seed
-    ./proxbox-cli seed --export --limit 80   # ذخیره‌ی کش فعلی در seeds/
-    ./proxbox-cli seed --restore     # بازگرداندن seed به runtime/providers/
+    ./proxbox-cli setup --offline    # rebuild configs only from cache/seed
+    ./proxbox-cli seed --export --limit 80   # save the current cache into seeds/
+    ./proxbox-cli seed --restore     # restore seed into runtime/providers/
 
-  کانفیگ‌ها + سرعت ms | configs + latency:
-    ./proxbox-cli configs            # همه کانفیگ‌ها + نود فعلی + ms
-    ./proxbox-cli configs --refresh  # تست مجدد و نمایش ms تازه
-    ./proxbox-cli status             # پورت‌ها + نود + ms
-    ./proxbox-cli list               # گروه‌ها + نود + ms
-    ./proxbox-cli sources            # منابع + سریع‌ترین نود هر منبع + ms
-    ./proxbox-cli test               # IP خروجی + زمان رفت‌وبرگشت (ms)
-    ./proxbox-cli fastest            # رتبه‌بندی کامل، کمترین ms اول
-    px -l   |   sx -l                # جدول از runtime/configs.tsv
+  Configs + latency (ms):
+    ./proxbox-cli configs            # all configs + current node + ms
+    ./proxbox-cli configs --refresh  # retest and show fresh ms
+    ./proxbox-cli status             # ports + node + ms
+    ./proxbox-cli list               # groups + node + ms
+    ./proxbox-cli sources            # sources + fastest node per source + ms
+    ./proxbox-cli test               # exit IP + round-trip time (ms)
+    ./proxbox-cli fastest            # full ranking, lowest ms first
+    px -l   |   sx -l                # table from runtime/configs.tsv
 
-  مدیریت | management:
+  Management:
     ./proxbox-cli status | list | test | doctor | update | sources
-    ./proxbox-cli list -v            # دیدن همه نودها
-    ./proxbox-cli fastest --best-all # سریع‌ترین نود برای همه‌ی کانفیگ‌های select
-    ./proxbox-cli maintain           # جایگزینی خودکار سرورهای مرده/کند
-    ./proxbox-cli pick               # انتخاب خودکار سریع‌ترین نود زنده
+    ./proxbox-cli list -v            # show all nodes
+    ./proxbox-cli fastest --best-all # fastest node for every select config
+    ./proxbox-cli maintain           # automatically replace dead/slow servers
+    ./proxbox-cli pick               # auto-pick the fastest alive node
     ./proxbox-cli switch task3-manual "NODE-NAME"
 
-  بروزرسانی بعدی | update ProxBox later (settings.yaml preserved):
+  Update ProxBox later (settings.yaml preserved):
     ./update.sh                      # git pull + reinstall + restart
-    ./update.sh --check              # فقط گزارش (exit 2 = update available)
-    ./install.sh --update            # همان بروزرسانی از داخل نصب‌کننده
-    ./install.sh --refresh           # بازسازی همین نسخه (بدون git pull)
-    ./proxbox-cli upgrade --check    # بررسی نسخه
+    ./update.sh --check              # report only (exit 2 = update available)
+    ./install.sh --update            # same update from inside the installer
+    ./install.sh --refresh           # rebuild this version (no git pull)
+    ./proxbox-cli upgrade --check    # check the version
     proxbox upgrade                  # global shim
 
-  مستندات | docs:
-    README.fa.md   (فارسی — کامل)
+  Docs:
+    README.fa.md   (Persian — complete)
     README.en.md   (English)
-    docs/PROJECT.fa.md  /  docs/PROJECT.en.md      (مرجع کامل)
-    docs/TUTORIAL.fa.md  /  docs/TUTORIAL.en.md    (آموزش صفر تا صد)
+    docs/PROJECT.fa.md  /  docs/PROJECT.en.md      (full reference)
+    docs/TUTORIAL.fa.md  /  docs/TUTORIAL.en.md    (step-by-step tutorial)
 ======================================================================
 SUMMARY

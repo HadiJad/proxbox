@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 #  ProxBox global proxychains4 wrapper
-#  رَپِر جهانی proxychains4 برای پروژه ProxBox
+#  Global proxychains4 wrapper for the ProxBox project
 #
 #  Why this file exists:
 #    The real proxychains4 resolves `-f runtime/proxychains/task1-eu.conf`

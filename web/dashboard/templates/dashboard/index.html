@@ -1,15 +1,37 @@
 <!DOCTYPE html>
-<html lang="fa" dir="rtl">
+<html lang="fa" dir="rtl" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ProxBox — پنل پروتکل‌ها و سرورهای رایگان</title>
+<script>
+/* Apply the saved theme/language before paint (no network needed). */
+(function () {
+  try {
+    var theme = localStorage.getItem("proxbox.theme");
+    if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+    var lang = localStorage.getItem("proxbox.lang");
+    if (lang === "en" || lang === "fa") {
+      document.documentElement.lang = lang;
+      document.documentElement.dir = lang === "fa" ? "rtl" : "ltr";
+    }
+  } catch (e) {}
+})();
+</script>
 <style>
   :root{
     --bg:#07111c; --panel:#0d1c2c; --panel2:#12263a; --line:#1e3a52;
     --text:#e6f1ff; --muted:#8ba8c4; --green:#38e08b; --yellow:#ffd166;
     --red:#ff6b7a; --blue:#5ab0ff; --cyan:#55e6d8; --violet:#b392ff;
     --shadow:0 18px 50px rgba(0,0,0,.35);
+    color-scheme:dark;
+  }
+  html[data-theme="light"]{
+    --bg:#eef3f8; --panel:#ffffff; --panel2:#f2f6fb; --line:#cdd9e6;
+    --text:#10233a; --muted:#5a7186; --green:#0c9b58; --yellow:#b26a00;
+    --red:#d33d55; --blue:#1976d2; --cyan:#0b8b86; --violet:#6a4fd4;
+    --shadow:0 16px 40px rgba(20,45,80,.12);
+    color-scheme:light;
   }
   *{box-sizing:border-box}
   body{
@@ -20,6 +42,13 @@
     color:var(--text); font-family:"Vazirmatn","Segoe UI",Tahoma,system-ui,sans-serif;
     min-height:100vh;
   }
+  html[lang="en"] body{font-family:"Segoe UI",Tahoma,system-ui,sans-serif}
+  html[data-theme="light"] body{
+    background:
+      radial-gradient(900px 500px at 85% -10%, rgba(25,118,210,.10), transparent 60%),
+      radial-gradient(700px 500px at 10% 0%, rgba(11,139,134,.08), transparent 55%),
+      var(--bg);
+  }
   .mono{font-family:"JetBrains Mono","Fira Code",Consolas,monospace; direction:ltr}
   .wrap{max-width:1500px;margin:0 auto;padding:26px 20px 70px}
   header{display:flex;gap:16px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
@@ -27,20 +56,49 @@
   .logo{width:54px;height:54px;border-radius:16px;display:grid;place-items:center;
     background:linear-gradient(145deg,#123752,#0b2237);border:1px solid var(--line);
     box-shadow:var(--shadow);font-size:25px}
+  html[data-theme="light"] .logo{background:linear-gradient(145deg,#e8f1fb,#dbe9f7)}
   h1{font-size:clamp(20px,2.5vw,30px);margin:0;letter-spacing:.2px}
   .sub{color:var(--muted);margin-top:5px;font-size:13px}
+  .header-side{display:flex;flex-direction:column;align-items:flex-end;gap:9px}
+  .pills{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+  .mode-actions{display:flex;gap:8px;align-items:center}
   .pill{display:inline-flex;gap:7px;align-items:center;border:1px solid var(--line);
     background:var(--panel);border-radius:999px;padding:7px 12px;font-size:12px;color:var(--muted)}
   .dot{width:8px;height:8px;border-radius:50%;background:var(--muted);box-shadow:0 0 0 4px rgba(139,168,196,.12)}
   .dot.ok{background:var(--green);box-shadow:0 0 0 4px rgba(56,224,139,.13)}
   .dot.bad{background:var(--red);box-shadow:0 0 0 4px rgba(255,107,122,.13)}
+  .icon-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;
+    width:38px;height:38px;min-height:0;padding:0;border-radius:10px;
+    background:var(--panel);border:1px solid var(--line);color:var(--muted);
+    cursor:pointer;transition:.15s;transform:none}
+  .icon-btn:hover{color:var(--text);border-color:var(--blue);transform:none}
+  .icon-btn .moon{display:none}
+  html[data-theme="light"] .icon-btn .sun{display:none}
+  html[data-theme="light"] .icon-btn .moon{display:block}
+  .lang-wrap{position:relative}
+  .lang-btn{width:auto;padding:0 10px}
+  .lang-btn #langLabel{font-size:11px;font-weight:700;letter-spacing:.5px;direction:ltr}
+  .lang-btn .chev{font-size:9px;color:var(--muted)}
+  .lang-menu{position:absolute;top:calc(100% + 6px);inset-inline-end:0;min-width:176px;
+    background:var(--panel2);border:1px solid var(--line);border-radius:12px;
+    box-shadow:var(--shadow);padding:6px;z-index:70;display:flex;flex-direction:column;gap:4px}
+  .lang-menu[hidden]{display:none}
+  .lang-menu button{display:flex;align-items:center;gap:9px;width:100%;justify-content:flex-start;
+    background:transparent;border:1px solid transparent;min-height:38px;padding:7px 9px;
+    border-radius:9px;color:var(--text);font-size:13px;transform:none}
+  .lang-menu button:hover{background:rgba(90,176,255,.1);border-color:var(--line);transform:none}
+  .lang-menu button.active{border-color:rgba(85,230,216,.45);background:rgba(85,230,216,.1)}
+  .lang-menu button small{margin-inline-start:auto;color:var(--muted);font-size:10px;direction:ltr}
+  .lang-menu .flag{flex:none;border-radius:3px;box-shadow:0 0 0 1px rgba(0,0,0,.18)}
   .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:22px 0 16px;
     background:rgba(13,28,44,.78);border:1px solid var(--line);border-radius:16px;padding:12px;box-shadow:var(--shadow)}
+  html[data-theme="light"] .toolbar{background:rgba(255,255,255,.88)}
   label.compact{display:flex;gap:7px;align-items:center;color:var(--muted);font-size:12px}
   select,input[type=search]{
     background:#091827;border:1px solid var(--line);color:var(--text);border-radius:10px;
     padding:10px 12px;font-family:inherit;font-size:13px;outline:none;min-height:42px
   }
+  html[data-theme="light"] select,html[data-theme="light"] input[type=search]{background:#f7fafd}
   select:focus,input[type=search]:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(90,176,255,.12)}
   input[type=search]{min-width:250px;flex:1}
   button{font-family:inherit;font-size:13px;border-radius:10px;border:1px solid var(--line);
@@ -48,11 +106,13 @@
   button:hover{border-color:var(--blue);transform:translateY(-1px)}
   button:disabled{opacity:.5;cursor:wait;transform:none}
   button.primary{background:linear-gradient(135deg,#155c91,#177f74);border-color:#2d7c8a;font-weight:700}
+  html[data-theme="light"] button.primary{background:linear-gradient(135deg,#1c6fb0,#0e8f84);border-color:#3d8ab0;color:#fff}
   button.ghost{background:transparent}
   button.small{padding:5px 9px;min-height:auto;font-size:11px;border-radius:8px}
   .spacer{flex:1}
   .banner{border:1px solid rgba(255,107,122,.45);background:rgba(255,107,122,.09);
     color:#ffd9de;padding:12px 15px;border-radius:12px;margin-bottom:14px;font-size:13px;line-height:1.9}
+  html[data-theme="light"] .banner{color:#8a1f2f}
   .banner.hide{display:none}
   .jobbox{display:none;margin:0 0 16px;border:1px solid var(--line);background:var(--panel);
     border-radius:14px;padding:13px 15px;font-size:12px;color:var(--muted)}
@@ -60,9 +120,11 @@
   .jobbox b{color:var(--text)}
   .jobsteps{max-height:150px;overflow:auto;margin-top:8px;display:flex;flex-direction:column;gap:3px}
   .jobsteps .mono{font-size:11px;color:#a9c4dd}
+  html[data-theme="light"] .jobsteps .mono{color:#4b647b}
   .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:12px;margin-bottom:22px}
   .card{background:linear-gradient(160deg,rgba(18,38,58,.95),rgba(10,24,38,.95));
     border:1px solid var(--line);border-radius:15px;padding:14px;cursor:pointer;transition:.18s;position:relative;overflow:hidden}
+  html[data-theme="light"] .card{background:linear-gradient(160deg,#ffffff,#f3f8fd)}
   .card:hover{border-color:var(--cyan);transform:translateY(-2px)}
   .card.active{border-color:var(--green);box-shadow:0 0 0 2px rgba(56,224,139,.12)}
   .card .proto{display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -73,6 +135,7 @@
   .card .cmd{margin-top:9px;font-size:11px;color:var(--cyan);direction:ltr;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .badge{display:inline-block;border-radius:999px;padding:3px 8px;font-size:10px;font-weight:700;
     border:1px solid var(--line);background:#0a1a2a;color:var(--muted);direction:ltr}
+  html[data-theme="light"] .badge{background:#edf3fa}
   .badge.proto{color:var(--violet);border-color:rgba(179,146,255,.35)}
   .badge.alive{color:var(--green);border-color:rgba(56,224,139,.35);background:rgba(56,224,139,.08)}
   .badge.dead{color:var(--red);border-color:rgba(255,107,122,.35);background:rgba(255,107,122,.08)}
@@ -81,10 +144,34 @@
   .section-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px;flex-wrap:wrap}
   .section-head h2{font-size:17px;margin:0}
   .hint{color:var(--muted);font-size:12px}
+  .head-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+  .clear-filters{display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:6px 11px;
+    font-size:11px;color:var(--yellow);border-color:rgba(255,209,102,.35);background:rgba(255,209,102,.06)}
+  .clear-filters:hover{border-color:var(--yellow);color:#ffe6a6}
+  html[data-theme="light"] .clear-filters:hover{color:#8a5200}
+  .clear-filters[hidden]{display:none}
   .table-wrap{overflow:auto;border:1px solid var(--line);border-radius:14px;background:var(--panel);box-shadow:var(--shadow)}
-  table{width:100%;border-collapse:collapse;font-size:12px;min-width:820px}
+  table{width:100%;border-collapse:collapse;font-size:12px;min-width:1080px}
   th,td{padding:10px 11px;border-bottom:1px solid rgba(30,58,82,.75);text-align:right;white-space:nowrap}
-  th{position:sticky;top:0;background:#0b1c2d;color:var(--muted);font-size:11px;z-index:1}
+  html[data-theme="light"] th,html[data-theme="light"] td{border-bottom-color:rgba(205,217,230,.85)}
+  html[dir="ltr"] th,html[dir="ltr"] td{text-align:left}
+  th{position:sticky;top:0;background:#0b1c2d;color:var(--muted);font-size:11px;z-index:2;
+    vertical-align:top;padding:8px 9px 7px}
+  html[data-theme="light"] th{background:#e9f1f9}
+  .th-top{display:flex;align-items:center;justify-content:space-between;gap:5px}
+  .th-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  th .th-filter{display:block;width:100%;min-width:0;min-height:28px;height:28px;margin-top:6px;
+    padding:3px 8px;font-size:11px;border-radius:7px;background:#091827;border:1px solid var(--line);
+    color:var(--text);outline:none;font-family:inherit}
+  html[data-theme="light"] th .th-filter{background:#f7fafd}
+  th .th-filter:focus{border-color:var(--blue);box-shadow:0 0 0 2px rgba(90,176,255,.12)}
+  th .th-filter::placeholder{color:var(--muted);opacity:.75}
+  th .th-filter.active{border-color:rgba(85,230,216,.55);background:rgba(85,230,216,.08)}
+  th .fbtn{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;
+    width:20px;height:20px;min-height:0;padding:0;border-radius:6px;flex:none;
+    background:transparent;border:1px solid transparent;color:var(--muted);cursor:pointer;transform:none}
+  th .fbtn:hover{color:var(--text);border-color:var(--line);background:var(--panel2);transform:none}
+  th .fbtn.active{color:var(--cyan);border-color:rgba(85,230,216,.45);background:rgba(85,230,216,.12)}
   tbody tr:hover{background:rgba(90,176,255,.05)}
   tr:last-child td{border-bottom:0}
   td.node{max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -94,17 +181,63 @@
   .copy{border:1px solid rgba(85,230,216,.25);background:rgba(85,230,216,.06);color:var(--cyan);
     border-radius:8px;padding:4px 7px;font-size:10px;cursor:pointer;font-family:inherit;min-height:0}
   .copy:hover{border-color:var(--cyan)}
+  html[data-theme="light"] .copy{background:rgba(11,139,134,.08)}
   .empty{padding:28px;text-align:center;color:var(--muted)}
   .foot{margin-top:26px;border-top:1px solid var(--line);padding-top:16px;color:var(--muted);font-size:12px;line-height:2}
   .kbd{font-family:Consolas,monospace;background:#091827;border:1px solid var(--line);
     border-radius:6px;padding:2px 6px;color:var(--cyan);direction:ltr;display:inline-block}
+  html[data-theme="light"] .kbd{background:#f4f8fc}
+  .filter-pop{position:fixed;z-index:60;display:none;width:310px;max-width:calc(100vw - 16px);
+    background:linear-gradient(160deg,#12263a,#0d1c2c);border:1px solid var(--line);
+    border-radius:14px;box-shadow:var(--shadow);padding:11px;direction:inherit;color:var(--text)}
+  html[data-theme="light"] .filter-pop{background:linear-gradient(160deg,#ffffff,#f1f6fb)}
+  .filter-pop.show{display:block}
+  .filter-pop .fp-title{display:flex;align-items:center;justify-content:space-between;gap:8px;
+    font-size:12px;font-weight:700;margin-bottom:9px}
+  .filter-pop .fp-title b{color:var(--cyan);font-weight:700}
+  .filter-pop .fp-close{width:24px;height:24px;min-height:0;padding:0;border-radius:7px;
+    background:transparent;color:var(--muted);font-size:12px}
+  .filter-pop .fp-close:hover{color:var(--red);border-color:rgba(255,107,122,.5);transform:none}
+  .filter-pop .fp-search{width:100%;min-width:0;min-height:36px;padding:8px 10px;font-size:12px;flex:none}
+  .filter-pop .fp-actions{display:flex;gap:6px;margin-top:7px}
+  .filter-pop .fp-actions button{flex:1;min-height:30px;padding:5px 8px;font-size:11px;border-radius:8px}
+  .filter-pop .fp-range{display:flex;gap:7px;margin-top:8px}
+  .filter-pop .fp-range[hidden]{display:none}
+  .filter-pop .fp-range label{flex:1;display:flex;flex-direction:column;gap:4px;font-size:10px;color:var(--muted)}
+  .filter-pop .fp-range input{width:100%;min-width:0;min-height:34px;padding:6px 9px;font-size:12px;
+    background:#091827;border:1px solid var(--line);color:var(--text);border-radius:8px;outline:none}
+  html[data-theme="light"] .filter-pop .fp-range input{background:#f7fafd}
+  .filter-pop .fp-range input:focus{border-color:var(--blue)}
+  .filter-pop .fp-list{max-height:min(235px,38vh);overflow:auto;overscroll-behavior:contain;margin-top:8px;
+    border:1px solid rgba(30,58,82,.75);border-radius:10px;padding:4px;background:#091827}
+  html[data-theme="light"] .filter-pop .fp-list{background:#f4f8fc;border-color:rgba(205,217,230,.9)}
+  .filter-pop .fp-item{display:flex;align-items:center;gap:8px;padding:5px 7px;border-radius:7px;
+    cursor:pointer;font-size:12px;color:var(--muted);white-space:nowrap}
+  .filter-pop .fp-item:hover{background:rgba(90,176,255,.09);color:var(--text)}
+  .filter-pop .fp-item input{accent-color:var(--cyan);margin:0;flex:none}
+  .filter-pop .fp-item .val{flex:1;overflow:hidden;text-overflow:ellipsis}
+  .filter-pop .fp-item .cnt{flex:none;font-size:10px;color:var(--muted);direction:ltr;
+    background:rgba(30,58,82,.6);border-radius:999px;padding:1px 6px}
+  html[data-theme="light"] .filter-pop .fp-item .cnt{background:#e6eef7}
+  .filter-pop .fp-empty{padding:16px 8px;text-align:center;color:var(--muted);font-size:11px}
+  .filter-pop .fp-note{font-size:10px;color:var(--muted);margin-top:6px;line-height:1.8}
+  .filter-pop .fp-note:empty{display:none}
+  .filter-pop .fp-foot{display:flex;gap:6px;margin-top:9px;padding-top:9px;border-top:1px solid rgba(30,58,82,.75)}
+  html[data-theme="light"] .filter-pop .fp-foot{border-top-color:rgba(205,217,230,.9)}
+  .filter-pop .fp-foot button{flex:1;min-height:36px;padding:7px 9px;font-size:12px;border-radius:9px}
+  .filter-pop .fp-foot button[data-act=clear]{color:var(--red);border-color:rgba(255,107,122,.35);
+    background:rgba(255,107,122,.06);font-size:11px}
+  .filter-pop .fp-foot button[data-act=clear]:hover{border-color:var(--red)}
   @media(max-width:760px){
     .wrap{padding:18px 12px 50px}
     .toolbar{align-items:stretch}
     input[type=search]{min-width:100%}
+    th .th-filter{min-width:0}
     .spacer{display:none}
     .cards{grid-template-columns:1fr 1fr}
     th,td{padding:8px}
+    .header-side{align-items:flex-start}
+    .pills,.mode-actions{justify-content:flex-start}
   }
 </style>
 </head>
@@ -115,33 +248,58 @@
       <div class="logo">🛰️</div>
       <div>
         <h1>ProxBox Web <span class="badge proto">v{{ version }}</span></h1>
-        <div class="sub">همه‌ی پروتکل‌ها و سرورهای رایگان با سرعت ms — مرتب‌شده از کمترین به بیشترین</div>
+        <div class="sub" data-i18n="sub">همه‌ی پروتکل‌ها و سرورهای رایگان با سرعت ms — مرتب‌شده از کمترین به بیشترین</div>
       </div>
     </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <span class="pill"><span id="ctrlDot" class="dot"></span><span id="ctrlText">در حال بررسی mihomo...</span></span>
-      <span class="pill">پورت وب: <b class="mono">{{ web.port }}</b></span>
+    <div class="header-side">
+      <div class="pills">
+        <span class="pill"><span id="ctrlDot" class="dot"></span><span id="ctrlText" data-i18n="ctrl.checking">در حال بررسی mihomo...</span></span>
+        <span class="pill"><span data-i18n="pill.port">پورت وب:</span> <b class="mono">{{ web.port }}</b></span>
+      </div>
+      <div class="mode-actions">
+        <button id="themeBtn" class="icon-btn" type="button" data-i18n-title="theme.toggle" data-i18n-aria="theme.toggle" title="تغییر حالت روشن / تاریک" aria-label="تغییر حالت روشن / تاریک">
+          <svg class="sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+          <svg class="moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        </button>
+        <div class="lang-wrap">
+          <button id="langBtn" class="icon-btn lang-btn" type="button" data-i18n-title="lang.toggle" data-i18n-aria="lang.toggle" title="تغییر زبان" aria-label="تغییر زبان">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg>
+            <span id="langLabel">FA</span>
+            <span class="chev">▾</span>
+          </button>
+          <div id="langMenu" class="lang-menu" hidden>
+            <button type="button" data-lang="fa">
+              <svg class="flag" viewBox="0 0 22 15" width="22" height="15" aria-hidden="true"><rect width="22" height="5" y="0" fill="#239f40"/><rect width="22" height="5" y="5" fill="#ffffff"/><rect width="22" height="5" y="10" fill="#da0000"/></svg>
+              <span>فارسی</span><small>FA</small>
+            </button>
+            <button type="button" data-lang="en">
+              <svg class="flag" viewBox="0 0 22 15" width="22" height="15" aria-hidden="true"><rect width="22" height="15" fill="#012169"/><path d="M0 0l22 15M22 0L0 15" stroke="#ffffff" stroke-width="3"/><path d="M0 0l22 15M22 0L0 15" stroke="#c8102e" stroke-width="1.5"/><path d="M11 0v15M0 7.5h22" stroke="#ffffff" stroke-width="5"/><path d="M11 0v15M0 7.5h22" stroke="#c8102e" stroke-width="3"/></svg>
+              <span>English</span><small>EN</small>
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   </header>
 
-  {% if error %}<div class="banner">خطا در خواندن تنظیمات: <span class="mono">{{ error }}</span></div>{% endif %}
+  {% if error %}<div class="banner"><span data-i18n="banner.error">خطا در خواندن تنظیمات:</span> <span class="mono">{{ error }}</span></div>{% endif %}
 
   <div class="toolbar">
-    <label class="compact">پروتکل
+    <label class="compact"><span data-i18n="toolbar.protocol">پروتکل</span>
       <select id="protocolSelect">
-        <option value="all">همه پروتکل‌ها</option>
+        <option value="all" data-i18n="toolbar.all">همه پروتکل‌ها</option>
         {% for proto in protocols %}<option value="{{ proto }}">{{ proto }}</option>{% endfor %}
       </select>
     </label>
-    <button id="refreshBtn" class="primary">↻ بروزرسانی و تست سرورها</button>
-    <button id="reloadBtn" class="ghost">⟳ بازخوانی</button>
+    <button id="refreshBtn" class="primary" data-i18n="btn.refresh">↻ بروزرسانی و تست سرورها</button>
+    <button id="reloadBtn" class="ghost" data-i18n="btn.reload">⟳ بازخوانی</button>
     <div class="spacer"></div>
-    <label class="compact"><input type="checkbox" id="autoBox"> بروزرسانی خودکار ۳۰ ثانیه</label>
-    <input type="search" id="searchBox" placeholder="جستجو در نام سرور، IP، پروتکل...">
+    <label class="compact"><input type="checkbox" id="autoBox"> <span data-i18n="btn.auto">بروزرسانی خودکار ۳۰ ثانیه</span></label>
+    <input type="search" id="searchBox" data-i18n-placeholder="toolbar.search" placeholder="جستجو در نام سرور، IP، پروتکل...">
   </div>
 
   <div id="jobBox" class="jobbox">
-    <b>وضعیت بروزرسانی:</b> <span id="jobStatus">-</span>
+    <b data-i18n="job.title">وضعیت بروزرسانی:</b> <span id="jobStatus">-</span>
     <div class="jobsteps" id="jobSteps"></div>
   </div>
 
@@ -149,51 +307,251 @@
 
   <section>
     <div class="section-head">
-      <h2>کانفیگ‌ها / ID های قابل استفاده با px و sx</h2>
-      <span class="hint">ستون ID همان شماره‌ای است که در <span class="kbd">./px 1</span> و <span class="kbd">./sx 1</span> استفاده می‌شود.</span>
+      <h2 data-i18n="section.tasks">کانفیگ‌ها / ID های قابل استفاده با px و sx</h2>
+      <div class="head-tools">
+        <span class="hint"><span data-i18n="tasks.hint.a">ستون ID همان شماره‌ای است که در</span> <span class="kbd">./px 1</span> <span data-i18n="tasks.hint.b">و</span> <span class="kbd">./sx 1</span> <span data-i18n="tasks.hint.c">استفاده می‌شود.</span></span>
+        <span class="hint" id="taskCount"></span>
+        <button id="clearTaskFilters" class="ghost clear-filters" hidden></button>
+      </div>
     </div>
     <div class="table-wrap">
-      <table>
+      <table data-table="tasks">
         <thead>
           <tr>
-            <th>ID</th><th>نام</th><th>پروتکل</th><th>mixed</th><th>socks</th>
-            <th>استراتژی</th><th>ms</th><th>وضعیت</th><th>نود فعلی</th><th>دستور</th>
+            <th data-col="id"></th><th data-col="name"></th><th data-col="protocol"></th>
+            <th data-col="mixed_port"></th><th data-col="socks_port"></th>
+            <th data-col="strategy"></th><th data-col="delay"></th>
+            <th data-col="status"></th><th data-col="node"></th><th data-col="command"></th>
           </tr>
         </thead>
-        <tbody id="taskBody"><tr><td colspan="10" class="empty">در حال بارگذاری...</td></tr></tbody>
+        <tbody id="taskBody"><tr><td colspan="10" class="empty" data-i18n="tasks.loading">در حال بارگذاری...</td></tr></tbody>
       </table>
     </div>
   </section>
 
   <section>
     <div class="section-head">
-      <h2>همه سرورها بر اساس ms</h2>
-      <span class="hint" id="serverCount"></span>    </div>
+      <h2 data-i18n="section.servers">همه سرورها بر اساس ms</h2>
+      <div class="head-tools">
+        <span class="hint" id="serverCount"></span>
+        <button id="clearServerFilters" class="ghost clear-filters" hidden></button>
+      </div>
+    </div>
     <div class="table-wrap">
-      <table>
+      <table data-table="servers">
         <thead>
           <tr>
-            <th>رتبه</th><th>ID (px/sx)</th><th>پروتکل</th><th>نام سرور</th><th>Server</th>
-            <th>Provider</th><th>نوع</th><th>ms</th><th>وضعیت</th>
+            <th data-col="rank"></th><th data-col="task_id"></th><th data-col="protocol"></th>
+            <th data-col="name"></th><th data-col="server"></th>
+            <th data-col="provider"></th><th data-col="type"></th>
+            <th data-col="delay"></th><th data-col="status"></th>
           </tr>
         </thead>
-        <tbody id="serverBody"><tr><td colspan="9" class="empty">در حال بارگذاری...</td></tr></tbody>
+        <tbody id="serverBody"><tr><td colspan="9" class="empty" data-i18n="servers.loading">در حال بارگذاری...</td></tr></tbody>
       </table>
     </div>
     <div style="text-align:center;margin-top:12px">
-      <button id="moreBtn" class="ghost" style="display:none">نمایش سرورهای بیشتر</button>
+      <button id="moreBtn" class="ghost" style="display:none" data-i18n="btn.more">نمایش سرورهای بیشتر</button>
     </div>
   </section>
 
   <div class="foot">
-    <div>اجرای وب: <span class="kbd">./proxbox-cli web</span> یا <span class="kbd">./web.sh</span> — آدرس: <span class="kbd">http://SERVER_IP:{{ web.port }}/</span></div>
-    <div>استفاده از یک پروتکل/کانفیگ: <span class="kbd">./px &lt;ID&gt; command</span> — <span class="kbd">./sx &lt;ID&gt; command</span> — <span class="kbd">proxychains4 -f runtime/proxychains/&lt;name&gt;.conf command</span></div>
-    <div>دکمه بروزرسانی، منابع رایگان را دوباره دانلود می‌کند، provider پروتکل انتخابی را در mihomo reload می‌کند و همه‌ی نودها را health-check می‌کند؛ نتیجه از کمترین ms مرتب نمایش داده می‌شود.</div>
+    <div><span data-i18n="foot.web.a">اجرای وب:</span> <span class="kbd">./proxbox-cli web</span> <span data-i18n="foot.web.b">یا</span> <span class="kbd">./web.sh</span> <span data-i18n="foot.web.c">— آدرس:</span> <span class="kbd">http://SERVER_IP:{{ web.port }}/</span></div>
+    <div><span data-i18n="foot.use.a">استفاده از یک پروتکل/کانفیگ:</span> <span class="kbd">./px &lt;ID&gt; command</span> — <span class="kbd">./sx &lt;ID&gt; command</span> — <span class="kbd">proxychains4 -f runtime/proxychains/&lt;name&gt;.conf command</span></div>
+    <div data-i18n="foot.line3">دکمه بروزرسانی، منابع رایگان را دوباره دانلود می‌کند، provider پروتکل انتخابی را در mihomo reload می‌کند و همه‌ی نودها را health-check می‌کند؛ نتیجه از کمترین ms مرتب نمایش داده می‌شود.</div>
   </div>
 </div>
 
 <script>
 const CSRF = "{{ csrf_token }}";
+
+/* --------------------------------------------------------------- i18n */
+const I18N = {
+  fa: {
+    "page.title": "ProxBox — پنل پروتکل‌ها و سرورهای رایگان",
+    "sub": "همه‌ی پروتکل‌ها و سرورهای رایگان با سرعت ms — مرتب‌شده از کمترین به بیشترین",
+    "ctrl.checking": "در حال بررسی mihomo...",
+    "ctrl.ok": "mihomo متصل است",
+    "ctrl.bad": "mihomo در دسترس نیست (ms نامعلوم)",
+    "pill.port": "پورت وب:",
+    "banner.error": "خطا در خواندن تنظیمات:",
+    "toolbar.protocol": "پروتکل",
+    "toolbar.all": "همه پروتکل‌ها",
+    "toolbar.search": "جستجو در نام سرور، IP، پروتکل...",
+    "btn.refresh": "↻ بروزرسانی و تست سرورها",
+    "btn.reload": "⟳ بازخوانی",
+    "btn.auto": "بروزرسانی خودکار ۳۰ ثانیه",
+    "btn.more": "نمایش سرورهای بیشتر",
+    "btn.copy": "کپی",
+    "btn.copied": "کپی شد",
+    "job.title": "وضعیت بروزرسانی:",
+    "job.starting": "در حال شروع...",
+    "job.sending": "در حال ارسال درخواست...",
+    "job.refreshing": "در حال بروزرسانی...",
+    "job.line": "وضعیت: {status} — پروتکل: {protocol}",
+    "job.status.running": "در حال اجرا",
+    "job.status.done": "پایان یافت",
+    "job.status.error": "خطا",
+    "job.error": "خطا: {error}",
+    "section.tasks": "کانفیگ‌ها / ID های قابل استفاده با px و sx",
+    "tasks.hint.a": "ستون ID همان شماره‌ای است که در",
+    "tasks.hint.b": "و",
+    "tasks.hint.c": "استفاده می‌شود.",
+    "section.servers": "همه سرورها بر اساس ms",
+    "tasks.loading": "در حال بارگذاری...",
+    "servers.loading": "در حال بارگذاری...",
+    "tasks.count": "{n} کانفیگ",
+    "tasks.count_filtered": "{n} از {total} کانفیگ",
+    "tasks.empty": "کانفیگی موجود نیست.",
+    "tasks.empty_filtered": "کانفیگی با این فیلتر پیدا نشد.",
+    "servers.count": "{n} سرور از {total} — مرتب‌شده از کمترین ms",
+    "servers.empty": "سروری با این فیلتر پیدا نشد.",
+    "load.error": "خطا در دریافت داده: {error}",
+    "cards.count": "{nodes} نود — {alive} زنده",
+    "cards.id": "ID: {id}",
+    "cards.no_config": "کانفیگ مستقل ندارد",
+    "cards.empty": "هیچ پروتکلی تعریف نشده است.",
+    "status.alive": "زنده",
+    "status.dead": "مرده",
+    "status.unknown": "نامعلوم",
+    "col.id": "ID",
+    "col.name": "نام",
+    "col.protocol": "پروتکل",
+    "col.mixed_port": "mixed",
+    "col.socks_port": "socks",
+    "col.strategy": "استراتژی",
+    "col.delay": "ms",
+    "col.status": "وضعیت",
+    "col.node": "نود فعلی",
+    "col.command": "دستور",
+    "col.rank": "رتبه",
+    "col.task_id": "ID (px/sx)",
+    "col.name_server": "نام سرور",
+    "col.server": "Server",
+    "col.provider": "Provider",
+    "col.type": "نوع",
+    "filter.placeholder": "فیلتر...",
+    "filter.title": "فیلتر ستون {label}",
+    "filter.close": "بستن",
+    "filter.search": "جستجو در مقادیر این ستون...",
+    "filter.all": "انتخاب همه",
+    "filter.none": "هیچ‌کدام",
+    "filter.from": "از",
+    "filter.to": "تا",
+    "filter.no_limit": "بدون حد",
+    "filter.apply": "اعمال فیلتر",
+    "filter.clear_column": "✕ لغو فیلتر این ستون",
+    "filter.clear": "✕ لغو فیلترها",
+    "filter.no_match": "موردی مطابق نیست.",
+    "filter.note_limit": "نمایش {limit} مورد از {total} — برای دیدن بقیه جستجو کنید.",
+    "filter.note_range": "برای فیلتر بازه‌ای، «از / تا» را پر کنید.",
+    "filter.note_search": "برای فیلتر روی نتایج جستجو، «انتخاب همه» را بزنید.",
+    "theme.toggle": "تغییر حالت روشن / تاریک",
+    "lang.toggle": "تغییر زبان",
+    "foot.web.a": "اجرای وب:",
+    "foot.web.b": "یا",
+    "foot.web.c": "— آدرس:",
+    "foot.use.a": "استفاده از یک پروتکل/کانفیگ:",
+    "foot.line3": "دکمه بروزرسانی، منابع رایگان را دوباره دانلود می‌کند، provider پروتکل انتخابی را در mihomo reload می‌کند و همه‌ی نودها را health-check می‌کند؛ نتیجه از کمترین ms مرتب نمایش داده می‌شود."
+  },
+  en: {
+    "page.title": "ProxBox — Free protocols & servers panel",
+    "sub": "All free protocols and servers with ms latency — sorted from fastest to slowest",
+    "ctrl.checking": "Checking mihomo...",
+    "ctrl.ok": "mihomo connected",
+    "ctrl.bad": "mihomo unavailable (ms unknown)",
+    "pill.port": "Web port:",
+    "banner.error": "Error reading settings:",
+    "toolbar.protocol": "Protocol",
+    "toolbar.all": "All protocols",
+    "toolbar.search": "Search server name, IP, protocol...",
+    "btn.refresh": "↻ Refresh & test servers",
+    "btn.reload": "⟳ Reload",
+    "btn.auto": "Auto refresh every 30s",
+    "btn.more": "Show more servers",
+    "btn.copy": "copy",
+    "btn.copied": "copied",
+    "job.title": "Refresh status:",
+    "job.starting": "Starting...",
+    "job.sending": "Sending request...",
+    "job.refreshing": "Refreshing...",
+    "job.line": "Status: {status} — protocol: {protocol}",
+    "job.status.running": "running",
+    "job.status.done": "done",
+    "job.status.error": "error",
+    "job.error": "Error: {error}",
+    "section.tasks": "Configs / IDs usable with px and sx",
+    "tasks.hint.a": "The ID column is the number used in",
+    "tasks.hint.b": "and",
+    "tasks.hint.c": ".",
+    "section.servers": "All servers by ms",
+    "tasks.loading": "Loading...",
+    "servers.loading": "Loading...",
+    "tasks.count": "{n} configs",
+    "tasks.count_filtered": "{n} of {total} configs",
+    "tasks.empty": "No configs available.",
+    "tasks.empty_filtered": "No config matches this filter.",
+    "servers.count": "{n} of {total} servers — sorted fastest first",
+    "servers.empty": "No server matches this filter.",
+    "load.error": "Failed to load data: {error}",
+    "cards.count": "{nodes} nodes — {alive} alive",
+    "cards.id": "ID: {id}",
+    "cards.no_config": "No standalone config",
+    "cards.empty": "No protocols defined.",
+    "status.alive": "alive",
+    "status.dead": "dead",
+    "status.unknown": "unknown",
+    "col.id": "ID",
+    "col.name": "Name",
+    "col.protocol": "Protocol",
+    "col.mixed_port": "mixed",
+    "col.socks_port": "socks",
+    "col.strategy": "Strategy",
+    "col.delay": "ms",
+    "col.status": "Status",
+    "col.node": "Current node",
+    "col.command": "Command",
+    "col.rank": "Rank",
+    "col.task_id": "ID (px/sx)",
+    "col.name_server": "Server name",
+    "col.server": "Server",
+    "col.provider": "Provider",
+    "col.type": "Type",
+    "filter.placeholder": "Filter...",
+    "filter.title": "Filter column {label}",
+    "filter.close": "Close",
+    "filter.search": "Search values in this column...",
+    "filter.all": "Select all",
+    "filter.none": "None",
+    "filter.from": "From",
+    "filter.to": "To",
+    "filter.no_limit": "No limit",
+    "filter.apply": "Apply filter",
+    "filter.clear_column": "✕ Clear this column",
+    "filter.clear": "✕ Clear filters",
+    "filter.no_match": "No matching value.",
+    "filter.note_limit": "Showing {limit} of {total} — search to see the rest.",
+    "filter.note_range": "For a range filter, fill in “From / To”.",
+    "filter.note_search": "To filter by search results, click “Select all”.",
+    "theme.toggle": "Toggle light / dark mode",
+    "lang.toggle": "Change language",
+    "foot.web.a": "Run the web panel:",
+    "foot.web.b": "or",
+    "foot.web.c": "— URL:",
+    "foot.use.a": "Use a protocol/config:",
+    "foot.line3": "The refresh button re-downloads the free sources, reloads the selected protocol provider in mihomo and health-checks all nodes; results are sorted from lowest ms."
+  }
+};
+
+const STATUS_KEYS = {alive: "status.alive", dead: "status.dead", unknown: "status.unknown"};
+const readStored = (key) => {
+  try { return localStorage.getItem(key); } catch (e) { return null; }
+};
+const storeValue = (key, value) => {
+  try { localStorage.setItem(key, value); } catch (e) {}
+};
+const storedLang = readStored("proxbox.lang");
+
 const state = {
   protocol: "all",
   data: null,
@@ -202,13 +560,73 @@ const state = {
   auto: false,
   autoTimer: null,
   jobTimer: null,
-  busy: false
+  busy: false,
+  lang: storedLang === "en" || storedLang === "fa" ? storedLang : "fa",
+  theme: document.documentElement.dataset.theme === "light" ? "light" : "dark",
+  filters: {tasks: {}, servers: {}}
 };
 const $ = (sel) => document.querySelector(sel);
 const esc = (value) => String(value == null ? "" : value)
   .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
   .replaceAll('"', "&quot;").replaceAll("'", "&#039;");
 
+function t(key, vars) {
+  const lang = state.lang === "en" ? "en" : "fa";
+  let text = I18N[lang][key];
+  if (text == null) text = I18N.fa[key] != null ? I18N.fa[key] : key;
+  if (vars) {
+    Object.keys(vars).forEach((name) => {
+      text = text.replaceAll(`{${name}}`, String(vars[name]));
+    });
+  }
+  return text;
+}
+
+function applyStaticTranslations() {
+  document.documentElement.lang = state.lang;
+  document.documentElement.dir = state.lang === "fa" ? "rtl" : "ltr";
+  document.title = t("page.title");
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    el.textContent = t(el.dataset.i18n);
+  });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+    el.placeholder = t(el.dataset.i18nPlaceholder);
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+    el.title = t(el.dataset.i18nTitle);
+  });
+  document.querySelectorAll("[data-i18n-aria]").forEach((el) => {
+    el.setAttribute("aria-label", t(el.dataset.i18nAria));
+  });
+  document.querySelectorAll("[data-label-key]").forEach((el) => {
+    const label = t("filter.title", {label: t(el.dataset.labelKey)});
+    el.title = label;
+    el.setAttribute("aria-label", label);
+  });
+  const langLabel = $("#langLabel");
+  if (langLabel) langLabel.textContent = state.lang.toUpperCase();
+  document.querySelectorAll("#langMenu [data-lang]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.lang === state.lang);
+  });
+  const refreshBtn = $("#refreshBtn");
+  if (refreshBtn && !state.busy) refreshBtn.textContent = t("btn.refresh");
+}
+
+function applyLanguage(lang) {
+  if (!I18N[lang]) return;
+  state.lang = lang;
+  storeValue("proxbox.lang", lang);
+  applyStaticTranslations();
+  if (state.data) render(true);
+}
+
+function applyTheme(theme) {
+  state.theme = theme === "light" ? "light" : "dark";
+  document.documentElement.dataset.theme = state.theme;
+  storeValue("proxbox.theme", state.theme);
+}
+
+/* --------------------------------------------------------------- helpers */
 function msHtml(ms) {
   const n = Number(ms || 0);
   if (n > 0) {
@@ -218,25 +636,427 @@ function msHtml(ms) {
   return `<span class="ms na">—</span>`;
 }
 function statusBadge(status) {
-  const map = {alive:"alive", dead:"dead", unknown:"unknown"};
-  const label = status === "alive" ? "زنده" : status === "dead" ? "مرده" : "نامعلوم";
-  return `<span class="badge ${map[status] || "unknown"}">${label}</span>`;
+  const key = STATUS_KEYS[status] || "status.unknown";
+  return `<span class="badge ${status || "unknown"}">${esc(t(key))}</span>`;
 }
 function copyButton(text) {
-  return text ? `<button class="copy" data-copy="${esc(text)}">copy</button>` : "";
+  return text ? `<button class="copy" data-copy="${esc(text)}">${esc(t("btn.copy"))}</button>` : "";
+}
+
+/* ---------------------------------------------------------- column filters */
+const msText = (value) => Number(value) > 0 ? `${value} ms` : "—";
+const plainText = (value) => (value === "" || value == null) ? "—" : String(value);
+const statusText = (value) => t(STATUS_KEYS[value] || "status.unknown");
+
+const COLUMNS = {
+  tasks: [
+    {key: "id", labelKey: "col.id", numeric: true, value: (t) => t.id, fmt: plainText},
+    {key: "name", labelKey: "col.name", value: (t) => t.name, fmt: plainText},
+    {key: "protocol", labelKey: "col.protocol", value: (t) => t.protocol, fmt: plainText},
+    {key: "mixed_port", labelKey: "col.mixed_port", value: (t) => t.mixed_port, fmt: plainText},
+    {key: "socks_port", labelKey: "col.socks_port", value: (t) => t.socks_port, fmt: plainText},
+    {key: "strategy", labelKey: "col.strategy", value: (t) => t.strategy, fmt: plainText},
+    {key: "delay", labelKey: "col.delay", numeric: true, value: (t) => t.delay, fmt: msText},
+    {key: "status", labelKey: "col.status", value: (t) => t.status, fmt: statusText},
+    {key: "node", labelKey: "col.node", value: (t) => t.node || "", fmt: plainText},
+    {key: "command", labelKey: "col.command", value: (t) => [t.px, t.sx].filter(Boolean).join(" "), fmt: plainText}
+  ],
+  servers: [
+    {key: "rank", labelKey: "col.rank", numeric: true, value: (r) => r.rank, fmt: plainText},
+    {key: "task_id", labelKey: "col.task_id", numeric: true, value: (r) => r.task_id == null ? "" : r.task_id, fmt: plainText},
+    {key: "protocol", labelKey: "col.protocol", value: (r) => r.protocol, fmt: plainText},
+    {key: "name", labelKey: "col.name_server", value: (r) => r.name, fmt: plainText},
+    {key: "server", labelKey: "col.server", value: (r) => (r.server || "") + (r.port ? ":" + r.port : ""), fmt: plainText},
+    {key: "provider", labelKey: "col.provider", value: (r) => r.provider, fmt: plainText},
+    {key: "type", labelKey: "col.type", value: (r) => r.type, fmt: plainText},
+    {key: "delay", labelKey: "col.delay", numeric: true, value: (r) => r.delay, fmt: msText},
+    {key: "status", labelKey: "col.status", value: (r) => r.status, fmt: statusText}
+  ]
+};
+
+const FUNNEL_ICON = '<svg viewBox="0 0 12 12" width="9" height="9" aria-hidden="true">'
+  + '<path d="M1 2h10L7 7v4L5 9.4V7L1 2z" fill="currentColor"/></svg>';
+
+let popState = null;
+
+function columnFor(table, key) {
+  return (COLUMNS[table] || []).find((col) => col.key === key) || null;
+}
+
+function rowValue(column, row) {
+  const value = column.value(row);
+  return value == null ? "" : String(value);
+}
+
+function filterIsActive(filter) {
+  return !!filter && (
+    (typeof filter.text === "string" && filter.text.trim() !== "")
+    || Array.isArray(filter.values)
+    || filter.min != null
+    || filter.max != null
+  );
+}
+
+function activeFilterCount(table) {
+  return Object.values(state.filters[table] || {}).filter(filterIsActive).length;
+}
+
+function setFilterText(table, key, text) {
+  const current = (state.filters[table] || {})[key];
+  const next = Object.assign({}, current || {});
+  if (text && text.trim()) next.text = text;
+  else delete next.text;
+  if (Object.keys(next).length) state.filters[table][key] = next;
+  else delete state.filters[table][key];
+}
+
+function passRowFilters(table, row, excludeKey) {
+  const active = state.filters[table] || {};
+  for (const key of Object.keys(active)) {
+    if (key === excludeKey) continue;
+    const filter = active[key];
+    const column = columnFor(table, key);
+    if (!filter || !column || !filterIsActive(filter)) continue;
+    const raw = rowValue(column, row);
+    if (typeof filter.text === "string" && filter.text.trim()) {
+      const needle = filter.text.trim().toLowerCase();
+      const label = String(column.fmt(raw)).toLowerCase();
+      if (!raw.toLowerCase().includes(needle) && !label.includes(needle)) return false;
+    }
+    if (Array.isArray(filter.values) && !filter.values.includes(raw)) return false;
+    if (filter.min != null || filter.max != null) {
+      const num = raw === "" ? NaN : Number(raw);
+      if (!Number.isFinite(num)) return false;
+      if (filter.min != null && num < filter.min) return false;
+      if (filter.max != null && num > filter.max) return false;
+    }
+  }
+  return true;
+}
+
+function applyTableFilters(table, rows, excludeKey) {
+  return rows.filter((row) => passRowFilters(table, row, excludeKey));
+}
+
+function searchServers(rows) {
+  const q = state.search.trim().toLowerCase();
+  if (!q) return rows;
+  return rows.filter((row) => [row.name, row.server, row.protocol, row.provider, row.type, String(row.port)]
+    .some((value) => String(value || "").toLowerCase().includes(q)));
+}
+
+function valueSort(a, b, numeric) {
+  if (a === "" && b !== "") return 1;
+  if (b === "" && a !== "") return -1;
+  if (numeric) return (Number(a) || 0) - (Number(b) || 0);
+  return a.localeCompare(b, state.lang === "fa" ? "fa" : "en", {numeric: true, sensitivity: "base"});
+}
+
+function ensureFilterPop() {
+  let pop = document.getElementById("filterPop");
+  if (pop) return pop;
+  pop = document.createElement("div");
+  pop.id = "filterPop";
+  pop.className = "filter-pop";
+  document.body.appendChild(pop);
+  return pop;
+}
+
+function closeFilterPop() {
+  const pop = document.getElementById("filterPop");
+  if (pop) pop.classList.remove("show");
+  popState = null;
+}
+
+function matchedFilterValues() {
+  if (!popState) return [];
+  const q = popState.search.trim().toLowerCase();
+  if (!q) return popState.values;
+  return popState.values.filter((raw) => {
+    const label = String(popState.column.fmt(raw));
+    return raw.toLowerCase().includes(q) || label.toLowerCase().includes(q);
+  });
+}
+
+function renderFilterValues() {
+  if (!popState) return;
+  const pop = ensureFilterPop();
+  const list = pop.querySelector(".fp-list");
+  const note = pop.querySelector(".fp-note");
+  if (!list) return;
+  const matched = matchedFilterValues();
+  const limit = 500;
+  const shown = matched.slice(0, limit);
+  if (!shown.length) {
+    list.innerHTML = `<div class="fp-empty">${esc(t("filter.no_match"))}</div>`;
+  } else {
+    list.innerHTML = shown.map((raw) => {
+      const label = popState.column.fmt(raw);
+      return `<label class="fp-item">
+        <input type="checkbox" data-v="${esc(raw)}" ${popState.checked.has(raw) ? "checked" : ""}>
+        <span class="val" title="${esc(label)}">${esc(label)}</span>
+        <span class="cnt">${popState.counts.get(raw) || 0}</span>
+      </label>`;
+    }).join("");
+  }
+  const notes = [];
+  if (matched.length > limit) {
+    notes.push(t("filter.note_limit", {limit, total: matched.length}));
+  }
+  if (popState.column.numeric) {
+    notes.push(t("filter.note_range"));
+  }
+  if (popState.search.trim()) {
+    notes.push(t("filter.note_search"));
+  }
+  note.textContent = notes.join(" ");
+}
+
+function handleFilterClick(event) {
+  const button = event.target.closest("[data-act]");
+  if (!button || !popState) return;
+  const action = button.dataset.act;
+  if (action === "close") {
+    closeFilterPop();
+    return;
+  }
+  if (action === "clear") {
+    const table = popState.table;
+    const key = popState.key;
+    delete state.filters[table][key];
+    const input = document.querySelector(`table[data-table="${table}"] th[data-col="${key}"] .th-filter`);
+    if (input) input.value = "";
+    closeFilterPop();
+    rerenderTable(table);
+    return;
+  }
+  if (action === "check-all" || action === "uncheck-all") {
+    const values = matchedFilterValues();
+    if (action === "check-all") {
+      popState.checked = new Set(values);
+    } else if (popState.search.trim()) {
+      values.forEach((raw) => popState.checked.delete(raw));
+    } else {
+      popState.checked.clear();
+    }
+    renderFilterValues();
+    return;
+  }
+  if (action === "apply") applyFilterPop();
+}
+
+function applyFilterPop() {
+  if (!popState) return;
+  const {table, key, column, values, checked, text} = popState;
+  const filter = {};
+  if (text && text.trim()) filter.text = text;
+  const allChecked = values.length > 0 && values.every((raw) => checked.has(raw));
+  if (!allChecked) filter.values = values.filter((raw) => checked.has(raw));
+  if (column.numeric) {
+    const min = popState.min.trim();
+    const max = popState.max.trim();
+    if (min !== "" && Number.isFinite(Number(min))) filter.min = Number(min);
+    if (max !== "" && Number.isFinite(Number(max))) filter.max = Number(max);
+  }
+  if (Object.keys(filter).length) state.filters[table][key] = filter;
+  else delete state.filters[table][key];
+  closeFilterPop();
+  rerenderTable(table);
+}
+
+function buildFilterPop() {
+  const pop = ensureFilterPop();
+  const column = popState.column;
+  pop.innerHTML = `
+    <div class="fp-title"><span>${esc(t("filter.title", {label: t(column.labelKey)}))}</span>
+      <button type="button" class="fp-close" data-act="close" title="${esc(t("filter.close"))}">✕</button></div>
+    <input type="search" class="fp-search" placeholder="${esc(t("filter.search"))}">
+    <div class="fp-actions">
+      <button type="button" data-act="check-all">${esc(t("filter.all"))}</button>
+      <button type="button" data-act="uncheck-all">${esc(t("filter.none"))}</button>
+    </div>
+    <div class="fp-range" ${column.numeric ? "" : "hidden"}>
+      <label>${esc(t("filter.from"))}<input type="number" class="fp-min" inputmode="numeric" placeholder="${esc(t("filter.no_limit"))}"></label>
+      <label>${esc(t("filter.to"))}<input type="number" class="fp-max" inputmode="numeric" placeholder="${esc(t("filter.no_limit"))}"></label>
+    </div>
+    <div class="fp-list"></div>
+    <div class="fp-note"></div>
+    <div class="fp-foot">
+      <button type="button" class="primary" data-act="apply">${esc(t("filter.apply"))}</button>
+      <button type="button" data-act="clear">${esc(t("filter.clear_column"))}</button>
+    </div>`;
+  const search = pop.querySelector(".fp-search");
+  search.value = popState.search;
+  search.addEventListener("input", () => {
+    popState.search = search.value;
+    renderFilterValues();
+  });
+  search.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      applyFilterPop();
+    }
+  });
+  const min = pop.querySelector(".fp-min");
+  const max = pop.querySelector(".fp-max");
+  min.value = popState.min;
+  max.value = popState.max;
+  min.addEventListener("input", () => { popState.min = min.value; });
+  max.addEventListener("input", () => { popState.max = max.value; });
+  pop.onclick = handleFilterClick;
+  pop.onchange = (event) => {
+    const box = event.target.closest('input[type="checkbox"][data-v]');
+    if (!box || !popState) return;
+    if (box.checked) popState.checked.add(box.dataset.v);
+    else popState.checked.delete(box.dataset.v);
+  };
+  renderFilterValues();
+}
+
+function positionFilterPop(button) {
+  const pop = ensureFilterPop();
+  pop.style.visibility = "hidden";
+  pop.classList.add("show");
+  const rect = button.getBoundingClientRect();
+  const width = pop.offsetWidth;
+  const height = pop.offsetHeight;
+  const left = Math.max(8, Math.min(rect.left + rect.width / 2 - width / 2,
+    window.innerWidth - width - 8));
+  let top = rect.bottom + 6;
+  if (top + height > window.innerHeight - 8) {
+    top = Math.max(8, rect.top - height - 6);
+  }
+  pop.style.left = `${left}px`;
+  pop.style.top = `${top}px`;
+  pop.style.visibility = "visible";
+}
+
+function openFilter(table, key, button) {
+  const column = columnFor(table, key);
+  if (!column) return;
+  const data = state.data || {};
+  let rows = table === "tasks" ? (data.tasks || []) : searchServers(data.servers || []);
+  rows = applyTableFilters(table, rows, key);
+
+  const counts = new Map();
+  rows.forEach((row) => {
+    const raw = rowValue(column, row);
+    counts.set(raw, (counts.get(raw) || 0) + 1);
+  });
+  const values = [...counts.keys()].sort((a, b) => valueSort(a, b, column.numeric));
+  const current = (state.filters[table] || {})[key];
+  const checked = new Set(values.filter((raw) =>
+    !current || !Array.isArray(current.values) || current.values.includes(raw)));
+
+  popState = {
+    table, key, column, button, values, counts, checked,
+    text: current && current.text ? current.text : "",
+    min: current && current.min != null ? String(current.min) : "",
+    max: current && current.max != null ? String(current.max) : "",
+    search: ""
+  };
+  buildFilterPop();
+  positionFilterPop(button);
+}
+
+function syncFilterUI(table) {
+  document.querySelectorAll(`table[data-table="${table}"] th[data-col]`).forEach((th) => {
+    const filter = (state.filters[table] || {})[th.dataset.col];
+    const button = th.querySelector(".fbtn");
+    if (button) button.classList.toggle("active", filterIsActive(filter));
+    const input = th.querySelector(".th-filter");
+    if (input) input.classList.toggle("active", !!(filter && filter.text && filter.text.trim()));
+  });
+  const clearButton = $(table === "tasks" ? "#clearTaskFilters" : "#clearServerFilters");
+  if (clearButton) {
+    const count = activeFilterCount(table);
+    clearButton.hidden = count === 0;
+    clearButton.textContent = count ? `${t("filter.clear")} (${count})` : t("filter.clear");
+  }
+}
+
+function rerenderTable(table) {
+  state.shown = 400;
+  if (table === "tasks") renderTasks((state.data || {}).tasks || []);
+  else renderServers();
+}
+
+function clearTableFilters(table) {
+  state.filters[table] = {};
+  document.querySelectorAll(`table[data-table="${table}"] .th-filter`).forEach((input) => {
+    input.value = "";
+  });
+  rerenderTable(table);
+}
+
+function initColumnFilters() {
+  document.querySelectorAll("table[data-table] th[data-col]").forEach((th) => {
+    const table = th.closest("table").dataset.table;
+    const key = th.dataset.col;
+    const column = columnFor(table, key);
+    if (!column) return;
+
+    const top = document.createElement("span");
+    top.className = "th-top";
+    const label = document.createElement("span");
+    label.className = "th-label";
+    label.dataset.i18n = column.labelKey;
+    label.textContent = t(column.labelKey);
+    top.appendChild(label);
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "fbtn";
+    button.dataset.table = table;
+    button.dataset.key = key;
+    button.dataset.labelKey = column.labelKey;
+    button.innerHTML = FUNNEL_ICON;
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (popState && popState.button === button) {
+        closeFilterPop();
+        return;
+      }
+      openFilter(table, key, button);
+    });
+    top.appendChild(button);
+
+    const input = document.createElement("input");
+    input.type = "search";
+    input.className = "th-filter";
+    input.dataset.table = table;
+    input.dataset.key = key;
+    input.dataset.i18nPlaceholder = "filter.placeholder";
+    input.placeholder = t("filter.placeholder");
+    const current = (state.filters[table] || {})[key];
+    input.value = current && current.text ? current.text : "";
+    input.addEventListener("input", () => {
+      setFilterText(table, key, input.value);
+      state.shown = 400;
+      rerenderTable(table);
+    });
+    input.addEventListener("click", (event) => event.stopPropagation());
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") event.preventDefault();
+    });
+
+    th.appendChild(top);
+    th.appendChild(input);
+  });
 }
 
 async function load(keepScroll) {
   try {
     const res = await fetch(`/api/servers?protocol=${encodeURIComponent(state.protocol)}`, {cache:"no-store"});
     const data = await res.json();
-    if (!data.ok) throw new Error(data.error || "خطا");
+    if (!data.ok) throw new Error(data.error || "error");
     state.data = data;
     state.shown = 400;
     render(keepScroll);
   } catch (err) {
-    $("#serverBody").innerHTML = `<tr><td colspan="9" class="empty">خطا در دریافت داده: ${esc(err.message)}</td></tr>`;
-    $("#taskBody").innerHTML = `<tr><td colspan="10" class="empty">خطا در دریافت داده: ${esc(err.message)}</td></tr>`;
+    const message = esc(t("load.error", {error: err.message}));
+    $("#serverBody").innerHTML = `<tr><td colspan="9" class="empty">${message}</td></tr>`;
+    $("#taskBody").innerHTML = `<tr><td colspan="10" class="empty">${message}</td></tr>`;
   }
 }
 
@@ -244,7 +1064,7 @@ function render(keepScroll) {
   const data = state.data || {protocols:[], servers:[], tasks:[], controller:false, error:null};
   const dot = $("#ctrlDot"), text = $("#ctrlText");
   dot.className = "dot " + (data.controller ? "ok" : "bad");
-  text.textContent = data.controller ? "mihomo متصل است" : "mihomo در دسترس نیست (ms نامعلوم)";
+  text.textContent = data.controller ? t("ctrl.ok") : t("ctrl.bad");
 
   renderCards(data.protocols || []);
   renderTasks(data.tasks || []);
@@ -257,16 +1077,18 @@ function renderCards(protocols) {
   box.innerHTML = protocols.map((p) => {
     const active = state.protocol === p.name ? " active" : "";
     const cmd = p.px || "";
+    const count = t("cards.count", {nodes: p.nodes, alive: p.alive})
+      + (p.task_id ? ` — ${t("cards.id", {id: p.task_id})}` : "");
     return `<div class="card${active}" data-protocol="${esc(p.name)}">
       <div class="proto">
         <h3>${esc(p.name)}</h3>
         <span class="badge proto">${esc(p.provider)}</span>
       </div>
-      <div class="count">${p.nodes} نود — ${p.alive} زنده${p.task_id ? ` — ID: ${p.task_id}` : ""}</div>
+      <div class="count">${esc(count)}</div>
       <div class="best">${p.fastest > 0 ? p.fastest : "—"} <small>ms</small></div>
-      <div class="cmd mono">${esc(cmd || "کانفیگ مستقل ندارد")}</div>
+      <div class="cmd mono">${esc(cmd || t("cards.no_config"))}</div>
     </div>`;
-  }).join("") || `<div class="empty" style="grid-column:1/-1">هیچ پروتکلی تعریف نشده است.</div>`;
+  }).join("") || `<div class="empty" style="grid-column:1/-1">${esc(t("cards.empty"))}</div>`;
   box.querySelectorAll(".card").forEach((card) => {
     card.addEventListener("click", () => {
       state.protocol = card.dataset.protocol;
@@ -278,11 +1100,21 @@ function renderCards(protocols) {
 
 function renderTasks(tasks) {
   const body = $("#taskBody");
-  if (!tasks.length) {
-    body.innerHTML = `<tr><td colspan="10" class="empty">کانفیگی موجود نیست.</td></tr>`;
+  const rows = applyTableFilters("tasks", tasks);
+  const count = $("#taskCount");
+  if (count) {
+    count.textContent = rows.length === tasks.length
+      ? t("tasks.count", {n: tasks.length})
+      : t("tasks.count_filtered", {n: rows.length, total: tasks.length});
+  }
+  if (!rows.length) {
+    body.innerHTML = `<tr><td colspan="10" class="empty">${esc(
+      tasks.length ? t("tasks.empty_filtered") : t("tasks.empty")
+    )}</td></tr>`;
+    syncFilterUI("tasks");
     return;
   }
-  body.innerHTML = tasks.map((t) => `<tr>
+  body.innerHTML = rows.map((t) => `<tr>
       <td><span class="badge">${t.id}</span></td>
       <td class="mono">${esc(t.name)}</td>
       <td><span class="badge proto">${esc(t.protocol)}</span></td>
@@ -297,27 +1129,25 @@ function renderTasks(tasks) {
         ${t.sx ? `<span class="mono">${esc(t.sx)}</span> ${copyButton(t.sx)}` : ""}
       </td>
     </tr>`).join("");
+  syncFilterUI("tasks");
 }
 
 function filteredServers() {
   const data = state.data || {servers:[]};
-  const q = state.search.trim().toLowerCase();
-  let rows = data.servers || [];
-  if (q) {
-    rows = rows.filter((r) => [r.name, r.server, r.protocol, r.provider, r.type, String(r.port)]
-      .some((v) => String(v || "").toLowerCase().includes(q)));
-  }
-  return rows;
+  return applyTableFilters("servers", searchServers(data.servers || []));
 }
 
 function renderServers() {
   const body = $("#serverBody");
   const all = filteredServers();
   const rows = all.slice(0, state.shown);
-  $("#serverCount").textContent = `${all.length} سرور (${(state.data && state.data.total_servers) || all.length} کل) — مرتب‌شده از کمترین ms`;
+  const total = (state.data && state.data.total_servers)
+    || (state.data && (state.data.servers || []).length) || all.length;
+  $("#serverCount").textContent = t("servers.count", {n: all.length, total});
   $("#moreBtn").style.display = all.length > state.shown ? "inline-block" : "none";
   if (!rows.length) {
-    body.innerHTML = `<tr><td colspan="9" class="empty">سروری با این فیلتر پیدا نشد.</td></tr>`;
+    body.innerHTML = `<tr><td colspan="9" class="empty">${esc(t("servers.empty"))}</td></tr>`;
+    syncFilterUI("servers");
     return;
   }
   body.innerHTML = rows.map((r) => `<tr>
@@ -331,16 +1161,24 @@ function renderServers() {
       <td>${msHtml(r.delay)}</td>
       <td>${statusBadge(r.status)}</td>
     </tr>`).join("");
+  syncFilterUI("servers");
 }
 
 function jobBox(show) {
   $("#jobBox").classList.toggle("show", show);
 }
+function jobStatusLabel(status) {
+  const key = "job.status." + status;
+  return I18N[state.lang][key] != null ? t(key) : String(status || "");
+}
 function renderJob(job) {
-  $("#jobStatus").textContent = `${job.status} — پروتکل: ${job.protocol}`;
+  $("#jobStatus").textContent = t("job.line", {
+    status: jobStatusLabel(job.status),
+    protocol: job.protocol
+  });
   const steps = (job.steps || []).slice(-40).map((s) =>
     `<div class="mono">[${esc(s.time)}] ${esc(s.message)}</div>`).join("");
-  $("#jobSteps").innerHTML = steps || `<div class="mono">در حال شروع...</div>`;
+  $("#jobSteps").innerHTML = steps || `<div class="mono">${esc(t("job.starting"))}</div>`;
 }
 async function pollJob(jobId) {
   clearInterval(state.jobTimer);
@@ -355,7 +1193,7 @@ async function pollJob(jobId) {
         state.jobTimer = null;
         state.busy = false;
         $("#refreshBtn").disabled = false;
-        $("#refreshBtn").textContent = "↻ بروزرسانی و تست سرورها";
+        $("#refreshBtn").textContent = t("btn.refresh");
         await load();
       }
     } catch (err) {
@@ -363,8 +1201,8 @@ async function pollJob(jobId) {
       state.jobTimer = null;
       state.busy = false;
       $("#refreshBtn").disabled = false;
-      $("#refreshBtn").textContent = "↻ بروزرسانی و تست سرورها";
-      $("#jobStatus").textContent = "خطا: " + err.message;
+      $("#refreshBtn").textContent = t("btn.refresh");
+      $("#jobStatus").textContent = t("job.error", {error: err.message});
     }
   }, 1200);
 }
@@ -373,9 +1211,9 @@ async function refreshSelected() {
   if (state.busy) return;
   state.busy = true;
   $("#refreshBtn").disabled = true;
-  $("#refreshBtn").textContent = "در حال بروزرسانی...";
+  $("#refreshBtn").textContent = t("job.refreshing");
   jobBox(true);
-  $("#jobStatus").textContent = "در حال ارسال درخواست...";
+  $("#jobStatus").textContent = t("job.sending");
   $("#jobSteps").innerHTML = "";
   try {
     const res = await fetch("/api/refresh", {
@@ -384,18 +1222,18 @@ async function refreshSelected() {
       body: JSON.stringify({protocol: state.protocol})
     });
     const data = await res.json();
-    if (!data.ok && !data.job) throw new Error(data.error || "خطا");
+    if (!data.ok && !data.job) throw new Error(data.error || "error");
     if (data.job) {
       renderJob(data.job);
       pollJob(data.job.id);
     } else {
-      throw new Error(data.error || "خطا");
+      throw new Error(data.error || "error");
     }
   } catch (err) {
     state.busy = false;
     $("#refreshBtn").disabled = false;
-    $("#refreshBtn").textContent = "↻ بروزرسانی و تست سرورها";
-    $("#jobStatus").textContent = "خطا: " + err.message;
+    $("#refreshBtn").textContent = t("btn.refresh");
+    $("#jobStatus").textContent = t("job.error", {error: err.message});
   }
 }
 
@@ -419,15 +1257,48 @@ $("#searchBox").addEventListener("input", (event) => {
   state.shown = 400;
   renderServers();
 });
+$("#clearTaskFilters").addEventListener("click", () => clearTableFilters("tasks"));
+$("#clearServerFilters").addEventListener("click", () => clearTableFilters("servers"));
+$("#themeBtn").addEventListener("click", () => {
+  applyTheme(state.theme === "light" ? "dark" : "light");
+});
+$("#langBtn").addEventListener("click", (event) => {
+  event.stopPropagation();
+  $("#langMenu").hidden = !$("#langMenu").hidden;
+});
+$("#langMenu").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-lang]");
+  if (!button) return;
+  applyLanguage(button.dataset.lang);
+  $("#langMenu").hidden = true;
+});
+document.addEventListener("click", (event) => {
+  if (!event.target.closest(".lang-wrap")) $("#langMenu").hidden = true;
+});
+document.addEventListener("click", (event) => {
+  if (!popState) return;
+  if (event.target.closest("#filterPop") || event.target.closest(".fbtn")) return;
+  closeFilterPop();
+}, true);
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  if (popState) closeFilterPop();
+  $("#langMenu").hidden = true;
+});
+document.addEventListener("scroll", (event) => {
+  if (!popState) return;
+  if (event.target && event.target.closest && event.target.closest("#filterPop")) return;
+  closeFilterPop();
+}, true);
+window.addEventListener("resize", () => { if (popState) closeFilterPop(); });
 document.addEventListener("click", async (event) => {
   const btn = event.target.closest("[data-copy]");
   if (!btn) return;
   event.stopPropagation();
   try {
     await navigator.clipboard.writeText(btn.dataset.copy);
-    const old = btn.textContent;
-    btn.textContent = "copied";
-    setTimeout(() => { btn.textContent = old; }, 900);
+    btn.textContent = t("btn.copied");
+    setTimeout(() => { btn.textContent = t("btn.copy"); }, 900);
   } catch (err) {
     const range = document.createRange();
     range.selectNodeContents(btn);
@@ -437,6 +1308,11 @@ document.addEventListener("click", async (event) => {
   }
 });
 
+applyTheme(state.theme);
+applyLanguage(state.lang);
+initColumnFilters();
+syncFilterUI("tasks");
+syncFilterUI("servers");
 load();
 </script>
 </body>

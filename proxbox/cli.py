@@ -1635,7 +1635,7 @@ WINDOWS (WSL2)  —  ports are reachable from Windows, px/sx are WSL-only
   proxychains4 / px / sx / `run` work ONLY inside WSL (LD_PRELOAD, Unix env).
   If 127.0.0.1 does not answer from Windows: %UserProfile%\\.wslconfig ->
   [wsl2] localhostForwarding=true, then `wsl --shutdown` and start again.
-  Full guide: README.en.md section 11  |  README.fa.md بخش ۱۱
+  Full guide: README.en.md section 11  |  README.fa.md section 11
 
 SETTINGS.YAML REFERENCE  (the only file you normally edit)
   subscription:            single source (backwards compatible)

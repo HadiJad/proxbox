@@ -15,6 +15,10 @@ __pycache__/
 # the controller cache, service unit and generated aliases.
 runtime/
 
+# Local seed/cache data: contains real free-node credentials — never publish.
+# The directory is created automatically by `./proxbox-cli seed --export`.
+seeds/providers/
+
 # Logs (keep the directory, ignore its contents)
 logs/*
 !logs/.gitkeep
