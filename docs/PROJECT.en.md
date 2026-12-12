@@ -65,7 +65,7 @@ The project is designed to be **relocatable** (anchored to its own folder) and
 | Provider cache | `runtime/providers/<source>.yaml` + `proto-*.yaml` (~1400 nodes across protocols) |
 | Tasks | 17 country/job tasks (`1081–1097` / `2081–2097`) + 8 protocol configs (`1101–1108` / `2101–2108`) |
 | Layers | Tor / WARP / DNS tunnel / V2Ray (`auto`; standalone `1151–1154` / `2151–2154`, chained `+100…+400`) |
-| Offline seeds | `seeds/providers/*.yaml` (16 files) for `install.sh --offline` / `setup --offline` |
+| Offline seeds | `seeds/providers/*.yaml` (local, git-ignored; created by `seed --export`) for `install.sh --offline` / `setup --offline` |
 | Auto-update | user cron, every 30 minutes, log `logs/autoupdate.log` |
 | Python | project-local `venv/` (Python 3.14 in this snapshot) |
 
@@ -189,7 +189,7 @@ proxbox/
 │   ├── mihomo                 ← bundled core (amd64; arm64 downloaded on install)
 │   ├── mihomo.sha256          ← sha256 used by install.sh
 │   └── aliases/               ← generated px1..pxN and sx1..sxN
-├── seeds/providers/           ← offline seed cache (source + proto-* YAML)
+├── seeds/providers/           ← local offline cache (git-ignored; created by seed --export)
 ├── runtime/                   ← generated, do not edit
 │   ├── config.yaml
 │   ├── providers/<name>.yaml  ← per-source caches
@@ -572,7 +572,8 @@ Semantics:
 `refresh_sources(offline=True)` never touches the network: it keeps the cache
 and restores `seeds/providers/*.yaml` for any missing provider, then
 `rebuild_protocol_providers()` regenerates the `proto-*` files locally. An
-offline machine needs `bin/mihomo`, `./venv` and the seed files.
+offline machine needs `bin/mihomo`, `./venv` and your own seed files (the
+repository does not publish fetched node data).
 
 ### 6.6 `shadowsocks:` (optional shortcut for own servers)
 

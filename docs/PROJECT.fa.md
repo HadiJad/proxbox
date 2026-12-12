@@ -67,7 +67,7 @@ ProxBox یک **کلاینت پروکسی خودکفا** برای سرور لین
 | کش provider | `runtime/providers/<source>.yaml` + `proto-*.yaml` (حدود ۷۵۰ نود در پروتکل‌ها) |
 | تسک‌ها | ۱۷ تسک کشوری/کاری (`1081–1097` / `2081–2097`) + ۸ کانفیگ پروتکلی (`1101–1108` / `2101–2108`) |
 | لایه‌ها | Tor / WARP / تونل DNS / V2Ray (`auto`؛ مستقل `1151–1154` / `2151–2154`، ترکیبی `+100…+400`) |
-| seed آفلاین | `seeds/providers/*.yaml` (۱۶ فایل) برای `install.sh --offline` / `setup --offline` |
+| seed آفلاین | `seeds/providers/*.yaml` (محلی و git-ignored؛ ساخته‌شده با `seed --export`) برای `install.sh --offline` / `setup --offline` |
 | آپدیت خودکار | کران‌جاب کاربر، هر ۳۰ دقیقه، لاگ `logs/autoupdate.log` |
 | پایتون | `venv/` محلی پروژه (در این اسنپ‌شات Python 3.14) |
 
@@ -191,7 +191,7 @@ proxbox/
 │   ├── mihomo                 ← هسته‌ی همراه (amd64؛ arm64 هنگام نصب دانلود می‌شود)
 │   ├── mihomo.sha256          ← sha256 برای install.sh
 │   └── aliases/               ← px1..pxN و sx1..sxN تولیدشده
-├── seeds/providers/           ← کش آفلاین (YAML منابع + proto-*)
+├── seeds/providers/           ← کش آفلاین محلی (git-ignored؛ ساخته‌شده با seed --export)
 ├── runtime/                   ← تولیدی، ویرایش نکن
 │   ├── config.yaml
 │   ├── providers/<name>.yaml  ← کش هر منبع
@@ -577,7 +577,8 @@ V2Ray/Xray. هر کدام هم مستقل و هم زنجیره‌شده با ه�
 `refresh_sources(offline=True)` هیچ ارتباط شبکه‌ای ندارد: کش را نگه می‌دارد،
 برای providerهای غایب `seeds/providers/*.yaml` را برمی‌گرداند و سپس
 `rebuild_protocol_providers()` فایل‌های `proto-*` را محلی می‌سازد. برای اجرای
-آفلاین به `bin/mihomo`، `./venv` و فایل‌های seed نیاز است.
+آفلاین به `bin/mihomo`، `./venv` و فایل‌های seed خودتان نیاز است (مخزن
+داده‌ی نودهای دریافت‌شده را منتشر نمی‌کند).
 
 ### ۶.۶ `shadowsocks:` (میان‌بر اختیاری برای سرورهای خودت)
 

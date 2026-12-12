@@ -93,10 +93,12 @@ Run with `sudo ./install.sh`: the service also auto-starts on boot.
 ./proxbox-cli update --offline  # reload the cache into mihomo, no download
 ```
 
-The repository ships a seed cache (`seeds/providers/`). After a successful
-online run you can refresh it with `./proxbox-cli seed --export --limit 80`
-and commit/copy it; `seed --restore` copies it back into `runtime/providers/`.
-The bundled `bin/mihomo` binary and a prepared `./venv` are required offline.
+The repository does not publish fetched node data. `seeds/providers/` is a
+local cache that you create with `./proxbox-cli seed --export --limit 80` after
+a successful online run (it contains real node credentials, so it is
+git-ignored); `seed --restore` copies it back into `runtime/providers/`.
+A fully offline machine needs `bin/mihomo`, a prepared `./venv` and your own
+seed files.
 
 ## 5) Quick start — the first commands
 
@@ -671,7 +673,8 @@ group uses only those companion providers. This is validated by
 ./proxbox-cli seed --restore           # restore seeds into runtime/providers/
 ```
 
-An offline machine needs three things from the project bundle: `bin/mihomo`,
-`./venv` (python + PyYAML), and `seeds/providers/*.yaml`. Everything else is
-generated locally by `setup --offline`. Free nodes expire, so treat seeds as a
-starting cache and refresh them whenever the machine is online.
+An offline machine needs `bin/mihomo`, `./venv` (python + PyYAML) and your own
+`seeds/providers/*.yaml` (the repository does not publish fetched node data).
+Everything else is generated locally by `setup --offline`. Free nodes expire,
+so treat seeds as a starting cache and refresh them whenever the machine is
+online.
