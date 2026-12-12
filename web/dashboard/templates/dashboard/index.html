@@ -183,7 +183,11 @@
   .copy:hover{border-color:var(--cyan)}
   html[data-theme="light"] .copy{background:rgba(11,139,134,.08)}
   .empty{padding:28px;text-align:center;color:var(--muted)}
-  .foot{margin-top:26px;border-top:1px solid var(--line);padding-top:16px;color:var(--muted);font-size:12px;line-height:2}
+  .top-help{margin:18px 0 0;border:1px solid var(--line);background:var(--panel);
+    border-radius:14px;padding:12px 15px;color:var(--muted);font-size:12px;
+    line-height:2;box-shadow:var(--shadow);overflow-wrap:anywhere}
+  html[data-theme="light"] .top-help{background:rgba(255,255,255,.9)}
+  .top-help > div + div{margin-top:2px}
   .kbd{font-family:Consolas,monospace;background:#091827;border:1px solid var(--line);
     border-radius:6px;padding:2px 6px;color:var(--cyan);direction:ltr;display:inline-block}
   html[data-theme="light"] .kbd{background:#f4f8fc}
@@ -282,6 +286,12 @@
     </div>
   </header>
 
+  <div class="top-help">
+    <div><span data-i18n="foot.web.a">اجرای وب:</span> <span class="kbd">./proxbox-cli web</span> <span data-i18n="foot.web.b">یا</span> <span class="kbd">./web.sh</span> <span data-i18n="foot.web.c">— آدرس:</span> <span class="kbd">http://SERVER_IP:{{ web.port }}/</span></div>
+    <div><span data-i18n="foot.use.a">استفاده از یک پروتکل/کانفیگ:</span> <span class="kbd">./px &lt;ID&gt; command</span> — <span class="kbd">./sx &lt;ID&gt; command</span> — <span class="kbd">proxychains4 -f runtime/proxychains/&lt;name&gt;.conf command</span></div>
+    <div data-i18n="foot.line3">دکمه بروزرسانی، منابع رایگان را دوباره دانلود می‌کند، provider پروتکل انتخابی را در mihomo reload می‌کند و همه‌ی نودها را health-check می‌کند؛ نتیجه از کمترین ms مرتب نمایش داده می‌شود.</div>
+  </div>
+
   {% if error %}<div class="banner"><span data-i18n="banner.error">خطا در خواندن تنظیمات:</span> <span class="mono">{{ error }}</span></div>{% endif %}
 
   <div class="toolbar">
@@ -354,12 +364,6 @@
       <button id="moreBtn" class="ghost" style="display:none" data-i18n="btn.more">نمایش سرورهای بیشتر</button>
     </div>
   </section>
-
-  <div class="foot">
-    <div><span data-i18n="foot.web.a">اجرای وب:</span> <span class="kbd">./proxbox-cli web</span> <span data-i18n="foot.web.b">یا</span> <span class="kbd">./web.sh</span> <span data-i18n="foot.web.c">— آدرس:</span> <span class="kbd">http://SERVER_IP:{{ web.port }}/</span></div>
-    <div><span data-i18n="foot.use.a">استفاده از یک پروتکل/کانفیگ:</span> <span class="kbd">./px &lt;ID&gt; command</span> — <span class="kbd">./sx &lt;ID&gt; command</span> — <span class="kbd">proxychains4 -f runtime/proxychains/&lt;name&gt;.conf command</span></div>
-    <div data-i18n="foot.line3">دکمه بروزرسانی، منابع رایگان را دوباره دانلود می‌کند، provider پروتکل انتخابی را در mihomo reload می‌کند و همه‌ی نودها را health-check می‌کند؛ نتیجه از کمترین ms مرتب نمایش داده می‌شود.</div>
-  </div>
 </div>
 
 <script>
