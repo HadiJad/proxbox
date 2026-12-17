@@ -22,5 +22,7 @@ localnet 10.0.0.0/255.0.0.0
 localnet 172.16.0.0/255.240.0.0
 localnet 192.168.0.0/255.255.0.0
 
+# proxychains runs on this machine: connect through loopback. Other machines
+# can use SERVER_IP:${PORT} (mixed HTTP + SOCKS5) or SERVER_IP:<socks_port>.
 [ProxyList]
 socks5 ${LISTEN} ${PORT}

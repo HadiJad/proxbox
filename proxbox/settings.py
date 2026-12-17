@@ -148,7 +148,9 @@ DEFAULTS = {
     # proxy-provider and also feeds the per-protocol providers.
     "subscriptions": [],
     "general": {
-        "listen": "127.0.0.1",
+        # 0.0.0.0 = expose every proxy port on all interfaces (server IP +
+        # loopback). Set "127.0.0.1" to keep them local-only.
+        "listen": "0.0.0.0",
         "log_level": "info",
         "controller_host": "127.0.0.1",
         "controller_port": 9090,
@@ -229,6 +231,19 @@ def _deep_merge(base, user):
     return copy.deepcopy(user)
 
 
+WILDCARD_BIND = {"", "*", "0.0.0.0", "::", "[::]"}
+
+
+def connect_host(host) -> str:
+    """Return a host local clients can connect to.
+
+    Wildcard bind addresses (``0.0.0.0`` / ``::`` / ``*``) are reachable on
+    every interface; local proxychains/test clients use loopback instead.
+    """
+    value = str(host or "").strip()
+    return "127.0.0.1" if value in WILDCARD_BIND else value
+
+
 def _bool(value, default=False) -> bool:
     if value is None:
         return default
@@ -281,6 +296,14 @@ def load_settings(path: Path | None = None) -> dict:
         user = yaml.safe_load(f) or {}
 
     merged = _deep_merge(DEFAULTS, user)
+
+    # ---- general --------------------------------------------------------
+    general = merged.setdefault("general", {})
+    listen = str(general.get("listen") or "0.0.0.0").strip()
+    if listen in ("", "*"):
+        listen = "0.0.0.0"
+    general["listen"] = listen
+    general["controller_host"] = str(general.get("controller_host") or "127.0.0.1").strip()
 
     # ---- protocols ------------------------------------------------------
     protocols = merged.setdefault("protocols", {})

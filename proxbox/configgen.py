@@ -27,6 +27,7 @@ from .paths import (
 )
 from .settings import (
     SettingsError,
+    connect_host,
     load_settings,
     protocol_provider_names,
     subscription_sources,
@@ -255,7 +256,9 @@ def build_mihomo_config(s: dict) -> dict:
     cfg = {
         "mode": "rule",
         "log-level": gen["log_level"],
-        "allow-lan": False,
+        # Every listener binds 0.0.0.0 by default so the server IP works too.
+        "allow-lan": True,
+        "bind-address": "*",
         "external-controller": f"{gen['controller_host']}:{gen['controller_port']}",
         "secret": gen["controller_secret"],
         "proxy-providers": build_provider_configs(s),
@@ -373,12 +376,15 @@ def generate_configs(settings_path=None) -> list:
     # 2) proxychains config per task/layer/protocol
     tmpl = Template(PROXYCHAINS_TMPL.read_text(encoding="utf-8"))
     written = [str(CONFIG_FILE)]
+    # proxychains runs on this machine, so always connect over loopback even
+    # when mihomo binds 0.0.0.0 (other machines use http://SERVER_IP:<port>).
+    local_host = connect_host(s["general"]["listen"])
     for index, t in enumerate(s["tasks"], 1):
         out = PROXYCHAINS_DIR / f"{t['name']}.conf"
         out.write_text(
             tmpl.substitute(
                 CONF_PATH=out,
-                LISTEN=s["general"]["listen"],
+                LISTEN=local_host,
                 PORT=t["port"],
                 TASK_NAME=t["name"],
                 TASK_INDEX=index,

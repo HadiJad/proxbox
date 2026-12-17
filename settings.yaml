@@ -187,9 +187,9 @@ subscriptions:
     max_nodes: 120
 
 general:
-  # Bind all local proxy ports to loopback only (secure).
-  # Change to "0.0.0.0" ONLY if you know what you are doing.
-  listen: "127.0.0.1"
+  # Bind all proxy ports on every interface: the server IP AND 127.0.0.1.
+  # Use "127.0.0.1" if you want local-only access.
+  listen: "0.0.0.0"
   log_level: "info"                # debug | info | warning | error | silent
   controller_host: "127.0.0.1"
   controller_port: 9090

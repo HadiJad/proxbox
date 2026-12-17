@@ -54,7 +54,7 @@ from .paths import (
     TASKS_FILE,
     ensure_dirs,
 )
-from .settings import SettingsError, load_settings
+from .settings import SettingsError, connect_host, load_settings
 from .configgen import generate_configs
 from .controller import Controller, ControllerError
 from .tester import direct_ip, exit_ip
@@ -1000,7 +1000,7 @@ def cmd_selftest(args) -> None:
                 continue
             started = time.monotonic()
             try:
-                ip = exit_ip(t["port"], s["general"]["listen"])
+                ip = exit_ip(t["port"], connect_host(s["general"]["listen"]))
                 elapsed = int((time.monotonic() - started) * 1000)
                 print(f"  {t['name']:<24} {GREEN}{ip}{END} ({elapsed}ms)")
             except Exception as e:  # noqa: BLE001
@@ -1251,7 +1251,7 @@ def cmd_test(args) -> None:
     for t in s["tasks"]:
         started = time.monotonic()
         try:
-            ip = exit_ip(t["port"], s["general"]["listen"])
+            ip = exit_ip(t["port"], connect_host(s["general"]["listen"]))
             elapsed = int((time.monotonic() - started) * 1000)
             print(f"{BOLD}{t['name']}{END} (:{t['port']}) : {GREEN}{ip}{END} ({elapsed}ms)")
         except Exception as e:  # noqa: BLE001
@@ -1400,7 +1400,7 @@ def cmd_doctor(args) -> None:
     def _exit():
         t = s["tasks"][0]
         started = time.monotonic()
-        ip = exit_ip(t["port"], s["general"]["listen"])
+        ip = exit_ip(t["port"], connect_host(s["general"]["listen"]))
         elapsed = int((time.monotonic() - started) * 1000)
         return f"exit IP via {t['name']}: {ip} ({elapsed}ms)"
     check("proxy path works", _exit, critical=False)
@@ -1654,7 +1654,7 @@ SETTINGS.YAML REFERENCE  (the only file you normally edit)
       max_nodes: 200       # cap after balancing across protocols
 
   general:
-    listen               bind address (keep 127.0.0.1 for security)
+    listen               bind address for proxy ports (default 0.0.0.0 = server IP + loopback)
     log_level            debug | info | warning | error | silent
     controller_host      mihomo REST API host (127.0.0.1)
     controller_port      mihomo REST API port (9090)

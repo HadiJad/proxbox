@@ -26,7 +26,9 @@ your tools ───┼── proxychains4 -f runtime/proxychains/task2-fastest.
                           Shadowmere subscription (b64sub) — auto-refresh every 30 min + health-check every 5 min
 ```
 
-- mihomo listens on `127.0.0.1` only (loopback — safe).
+- mihomo listens on `0.0.0.0` by default: every proxy port is active on
+  the server IP (`SERVER_IP:<port>`) as well as on `127.0.0.1`. Set
+  `general.listen: "127.0.0.1"` in `settings.yaml` for loopback-only.
 - Every port is bound straight to a group via the listener `proxy:` field
   (traffic bypasses the rules engine entirely).
 - `url-test` groups always keep the **fastest alive node** (lowest ms,
@@ -45,7 +47,7 @@ your tools ───┼── proxychains4 -f runtime/proxychains/task2-fastest.
 | proxychains configs | Generated per task under `runtime/proxychains/` and used with `-f`; the system `/etc/proxychains4.conf` is **never touched**. The project wrapper only resolves project-relative `-f` paths and then `exec`s the real `/usr/bin/proxychains4` |
 | Global commands (explicitly requested) | `install.sh` links `proxychains4`, `px`, `sx`, `proxbox`, `proxbox-update`, `proxbox-web`, `opx` into `/usr/local/bin` (with sudo) or `~/.local/bin`, and creates `~/proxbox` + `~/proxybox` compatibility symlinks. `--no-global` skips this; `./uninstall.sh` removes it |
 | System-level changes (only these) | 1) the apt package `proxychains4` is installed if missing, 2) when `install.sh` runs with root/sudo, one unit file `/etc/systemd/system/proxbox.service` is created (removed by `uninstall.sh`) |
-| Firewall | Nothing to open; everything stays on loopback |
+| Firewall | Proxy ports listen on `0.0.0.0` (server IP + loopback); open/restrict them in your firewall, or set `general.listen: "127.0.0.1"` |
 
 ## 3) Requirements
 
@@ -296,7 +298,7 @@ wgcf WireGuard profile, dnstt-client, or a local xray/v2ray SOCKS inbound).
 ### `general`
 | Field | Meaning |
 |---|---|
-| `listen` | bind address for the local ports; keep `127.0.0.1` unless you know why not |
+| `listen` | bind address for proxy ports; default `0.0.0.0` (server IP + loopback), use `127.0.0.1` for local-only |
 | `log_level` | mihomo log level: `debug/info/warning/error/silent` |
 | `controller_host` / `controller_port` | mihomo's internal REST API (used by list/switch/update) |
 | `controller_secret` | API secret — change it |
@@ -454,15 +456,16 @@ proxychains4 limitations (independent of this project):
 ## 11) Running on WSL2 — using ProxBox from Windows (FoxyProxy / Windows proxy)
 
 **Yes.** ProxBox runs unchanged inside WSL2 and Windows applications can use
-its proxy ports directly. mihomo keeps listening on `127.0.0.1` inside the
-WSL distro; WSL2's *localhost forwarding* (enabled by default) makes the same
-`127.0.0.1:<port>` reachable from Windows. Nothing is exposed to your LAN.
+its proxy ports directly. mihomo listens on `0.0.0.0` by default, so both
+`127.0.0.1:<port>` and the WSL/server IP work; WSL2's *localhost forwarding*
+(enabled by default) also makes `127.0.0.1:<port>` reachable from Windows.
+Set `general.listen: "127.0.0.1"` if you do not want LAN exposure.
 
 ```
 Windows app (FoxyProxy / browser / curl.exe)
         │  127.0.0.1:1081   (WSL2 localhost forwarding)
         ▼
-WSL2 distro: mihomo listener 127.0.0.1:1081 ──► task group ──► public node
+WSL2 distro: mihomo listener 0.0.0.0:1081 ──► task group ──► public node
 ```
 
 ### 11-1) Install and start (inside WSL)
@@ -543,7 +546,7 @@ Windows' built-in proxy only supports HTTP/HTTPS (no SOCKS):
 | `curl.exe` cannot connect to `127.0.0.1:1081` | check `%UserProfile%\.wslconfig` has `[wsl2]` + `localhostForwarding=true`, then `wsl --shutdown` and restart the distro |
 | Port looks free in WSL but Windows cannot use it | Windows may reserve that port (Hyper-V): `netsh interface ipv4 show excludedportrange protocol=tcp` — change the task `port` in settings.yaml, then `setup && restart` |
 | Works right after start, dies later | the distro was shut down (last process exited / `wsl --shutdown`); start ProxBox again, or use the logon task above |
-| Need the WSL IP instead of localhost | `wsl.exe hostname -I` → set `general.listen: "0.0.0.0"` in settings.yaml, `setup && restart`, use that IP as the FoxyProxy host. ⚠️ this exposes the ports to your LAN when WSL mirrored networking is on — prefer localhost forwarding |
+| Use the WSL IP instead of localhost | `wsl.exe hostname -I` → default `general.listen: "0.0.0.0"` already binds it; use that IP as the FoxyProxy host. Restrict it in the firewall or set `general.listen: "127.0.0.1"` for loopback-only |
 | UDP / HTTP3 apps behave oddly | WSL2 localhost forwarding is **TCP only**; browsers via FoxyProxy/HTTP are fine, but raw UDP through `127.0.0.1` is not forwarded |
 
 > `proxychains4`, `./px`, `./sx` and `proxbox-cli run` only work **inside WSL**
@@ -571,8 +574,10 @@ Windows' built-in proxy only supports HTTP/HTTPS (no SOCKS):
 - Shadowmere nodes are **public** proxies run by strangers: the operator can
   see and log your traffic. Fine for browsing/testing/crawling; **never send
   credentials, banking, or other sensitive logins through them.**
-- All ports bind to `127.0.0.1` only; do not open them in a firewall.
-- Change `controller_secret` (the API is loopback-only, but still).
+- Proxy ports bind `0.0.0.0` by default (server IP + loopback) and have no
+  authentication: allow only trusted networks in your firewall, or set
+  `general.listen: "127.0.0.1"` for local-only.
+- Change `controller_secret` (the REST API stays loopback-only, but still).
 - Free nodes die constantly — exactly what url-test + periodic refresh handles.
 
 ## 14) Uninstall

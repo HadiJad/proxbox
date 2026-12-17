@@ -45,7 +45,8 @@ The project is designed to be **relocatable** (anchored to its own folder) and
 
 ### Non-goals
 
-- Serving LAN clients by default (`allow-lan: false`; listeners bind loopback).
+- Authentication on the public proxy listeners (they bind `0.0.0.0` by
+  default; restrict access with a firewall).
 - A GUI.
 - Guaranteeing that free public nodes are fast/stable — they are not.
 - Replacing proxychains4 limitations (static binaries / UDP).
@@ -119,8 +120,8 @@ mihomo (systemd or background)
     ├── proxy-providers: type=file -> runtime/providers/*.yaml
     ├── proxy-groups: one per task (url-test/select/fallback/load-balance)
     └── listeners:
-           mixed 127.0.0.1:<port>       -> group
-           socks 127.0.0.1:<socks_port>  -> group
+           mixed 0.0.0.0:<port>       -> group   (server IP + 127.0.0.1)
+           socks 0.0.0.0:<socks_port> -> group
 
 user command
     ├── ./px <task> <cmd>  -> proxychains4 -f runtime/proxychains/<task>.conf
@@ -381,7 +382,7 @@ subscriptions:
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `listen` | str | `127.0.0.1` | bind address for every listener; keep loopback for security |
+| `listen` | str | `0.0.0.0` | bind address for every proxy listener (server IP + loopback); set `127.0.0.1` for loopback-only |
 | `log_level` | str | `info` | `debug`, `info`, `warning`, `error`, `silent` |
 | `controller_host` | str | `127.0.0.1` | mihomo REST API host |
 | `controller_port` | int | `9090` | mihomo REST API port |
@@ -629,8 +630,10 @@ their own provider lists so a filter/protocol choice is never bypassed.
 | `mixed` | 1081–1095 | SOCKS5 + HTTP CONNECT | proxychains4 (`px`), `curl -x`, browsers |
 | `socks` | 2081–2095 | SOCKS5 (UDP enabled) | `sx`, `ALL_PROXY`, `curl --socks5-hostname` |
 
-Both bind `general.listen` (default `127.0.0.1`). mihomo listeners are configured
-with `proxy: <group>` so they are pinned to one group.
+Both bind `general.listen` (default `0.0.0.0`, so `SERVER_IP:<port>` works
+from other machines; local proxychains still connects to `127.0.0.1`).
+mihomo listeners are configured with `proxy: <group>` so they are pinned to
+one group.
 
 ### Strategies
 
@@ -871,7 +874,8 @@ Top-level keys produced by `configgen.build_mihomo_config()`:
 ```yaml
 mode: rule
 log-level: info
-allow-lan: false
+allow-lan: true
+bind-address: '*'
 external-controller: 127.0.0.1:9090
 secret: proxbox-change-me
 proxy-providers:
@@ -890,8 +894,8 @@ proxy-groups:
     lazy: false
   # select / fallback / load-balance variants
 listeners:
-  - {name: in-task1-eu,   type: mixed, listen: 127.0.0.1, port: 1081, proxy: task1-eu}
-  - {name: socks-task1-eu, type: socks, listen: 127.0.0.1, port: 2081, proxy: task1-eu, udp: true}
+  - {name: in-task1-eu,   type: mixed, listen: 0.0.0.0, port: 1081, proxy: task1-eu}
+  - {name: socks-task1-eu, type: socks, listen: 0.0.0.0, port: 2081, proxy: task1-eu, udp: true}
 rules: [MATCH,DIRECT]
 # proxies: [...]  (only if static_proxies/shadowsocks are configured)
 ```
@@ -1221,10 +1225,11 @@ that function if you need different tuning.
 - Subscription nodes are **public**: the node operator can see/log traffic.
   Never send passwords, banking or sensitive logins through them. Use
   `shadowsocks:`/`static_proxies:` with your own server for sensitive work.
-- All listeners bind `127.0.0.1` by default. Do not set `allow-lan`/`0.0.0.0`
-  unless you understand firewalling.
+- Proxy listeners bind `0.0.0.0` by default, so every port works on the
+  server IP as well as `127.0.0.1`. They have no authentication: restrict
+  them with a firewall (or set `general.listen: "127.0.0.1"` for local-only).
 - Change `controller_secret`.
-- The REST API is loopback-only but still authenticated.
+- The REST API (`external-controller`) stays loopback-only and authenticated.
 - proxychains4 cannot proxy static binaries and has no UDP.
 - Free nodes die constantly; `url-test` + `pick` + periodic refresh mitigate it.
 - The mirror URL in this snapshot is unreliable; the main URL works.

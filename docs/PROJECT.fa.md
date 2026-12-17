@@ -46,8 +46,8 @@ ProxBox یک **کلاینت پروکسی خودکفا** برای سرور لین
 
 ### اهداف غیرهدف
 
-- سرویس‌دهی به کلاینت‌های LAN به‌صورت پیش‌فرض (`allow-lan: false`؛ همه‌ی
-  لیسنرها روی loopback).
+- احراز هویت روی لیسنرهای عمومی پروکسی (پیش‌فرض روی `0.0.0.0` bind
+  می‌شوند؛ با فایروال محدودشان کنید).
 - رابط گرافیکی.
 - تضمین سرعت/پایداری نودهای عمومی رایگان — چنین تضمینی وجود ندارد.
 - دور زدن محدودیت‌های proxychains4 (باینری‌های استاتیک / UDP).
@@ -121,8 +121,8 @@ mihomo (systemd یا پس‌زمینه)
     ├── proxy-providers: type=file -> runtime/providers/*.yaml
     ├── proxy-groups: یکی برای هر تسک (url-test/select/fallback/load-balance)
     └── listeners:
-           mixed 127.0.0.1:<port>       -> گروه
-           socks 127.0.0.1:<socks_port> -> گروه
+           mixed 0.0.0.0:<port>       -> گروه   (IP سرور + 127.0.0.1)
+           socks 0.0.0.0:<socks_port> -> گروه
 
 فرمان کاربر
     ├── ./px <task> <cmd>  -> proxychains4 -f runtime/proxychains/<task>.conf
@@ -387,7 +387,7 @@ subscriptions:
 
 | فیلد | نوع | پیش‌فرض | معنی |
 |---|---|---|---|
-| `listen` | str | `127.0.0.1` | آدرس bind همه‌ی لیسنرها؛ برای امنیت loopback بماند |
+| `listen` | str | `0.0.0.0` | آدرس bind همه‌ی لیسنرهای پروکسی (IP سرور + loopback)؛ برای فقط loopback مقدار `127.0.0.1` |
 | `log_level` | str | `info` | `debug`، `info`، `warning`، `error`، `silent` |
 | `controller_host` | str | `127.0.0.1` | هاست REST API mihomo |
 | `controller_port` | int | `9090` | پورت REST API mihomo |
@@ -635,8 +635,10 @@ static_proxies:
 | `mixed` | 1081–1095 | SOCKS5 + HTTP CONNECT | proxychains4 (`px`)، `curl -x`، مرورگرها |
 | `socks` | 2081–2095 | SOCKS5 (UDP فعال) | `sx`، `ALL_PROXY`، `curl --socks5-hostname` |
 
-هر دو روی `general.listen` (پیش‌فرض `127.0.0.1`) bind می‌شوند. لیسنرهای mihomo
-با `proxy: <group>` پیکربندی می‌شوند تا به یک گروه قفل شوند.
+هر دو روی `general.listen` (پیش‌فرض `0.0.0.0`، پس `SERVER_IP:<port>` از
+ماشین‌های دیگر هم کار می‌کند؛ proxychains محلی همچنان به `127.0.0.1` وصل
+می‌شود) bind می‌شوند. لیسنرهای mihomo با `proxy: <group>` پیکربندی می‌شوند تا
+به یک گروه قفل شوند.
 
 ### استراتژی‌ها
 
@@ -877,7 +879,8 @@ git -c http.proxy=socks5h://127.0.0.1:2081 clone https://github.com/org/repo.git
 ```yaml
 mode: rule
 log-level: info
-allow-lan: false
+allow-lan: true
+bind-address: '*'
 external-controller: 127.0.0.1:9090
 secret: proxbox-change-me
 proxy-providers:
@@ -896,8 +899,8 @@ proxy-groups:
     lazy: false
   # گونه‌های select / fallback / load-balance
 listeners:
-  - {name: in-task1-eu,   type: mixed, listen: 127.0.0.1, port: 1081, proxy: task1-eu}
-  - {name: socks-task1-eu, type: socks, listen: 127.0.0.1, port: 2081, proxy: task1-eu, udp: true}
+  - {name: in-task1-eu,   type: mixed, listen: 0.0.0.0, port: 1081, proxy: task1-eu}
+  - {name: socks-task1-eu, type: socks, listen: 0.0.0.0, port: 2081, proxy: task1-eu, udp: true}
 rules: [MATCH,DIRECT]
 # proxies: [...]  (فقط اگر static_proxies/shadowsocks تنظیم شده باشد)
 ```
@@ -1229,10 +1232,11 @@ sha256sum bin/mihomo | awk '{print $1}' > bin/mihomo.sha256
 - نودهای اشتراک **عمومی** هستند: اپراتور نود می‌تواند ترافیک را ببیند/لاگ کند.
   هرگز رمز، بانک یا لاگین حساس را از آن‌ها رد نکن. برای کار حساس از
   `shadowsocks:`/`static_proxies:` با سرور خودت استفاده کن.
-- همه‌ی لیسنرها به‌طور پیش‌فرض روی `127.0.0.1` bind می‌شوند. `allow-lan`/`0.0.0.0`
-  را فقط اگر فایروال را می‌فهمی ست کن.
-- `controller_secret` را عوض کن.
-- REST API فقط loopback است اما باز هم احراز هویت دارد.
+- لیسنرهای پروکسی به‌طور پیش‌فرض روی `0.0.0.0` bind می‌شوند، پس همه‌ی
+  پورت‌ها روی IP سرور و هم `127.0.0.1` فعال‌اند. احراز هویت ندارند: با
+  فایروال محدودشان کنید (یا برای فقط لوکال `general.listen: "127.0.0.1"`).
+- `controller_secret` را عوض کنید.
+- REST API (`external-controller`) فقط loopback و احراز هویت‌شده است.
 - proxychains4 نمی‌تواند باینری استاتیک را پروکسی کند و UDP ندارد.
 - نودهای رایگان مدام می‌میرند؛ `url-test` + `pick` + رفرش دوره‌ای این را کم
   می‌کنند.
