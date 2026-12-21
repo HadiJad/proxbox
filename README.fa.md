@@ -8,7 +8,9 @@
 >
 > **جدید در 1.1:** دستورهای جهانی `proxychains4` / `px` / `sx` / `proxbox`
 > (اجرا از هر پوشه‌ای، از جمله `~/proxybox/proxychains4`)، نمایش سرعت به
-> **ms** در همه‌ی نماهای کانفیگ، و بروزرسان خودکار (`./update.sh`).
+> **ms** در همه‌ی نماهای کانفیگ، بروزرسان خودکار (`./update.sh`)، کشف رایگان
+> Shadowsocks / V2Ray، حذف خودکار نودهای مرده/`>650ms` و پنل وبی که سرورهای
+> مرده را به‌صورت پیش‌فرض پنهان می‌کند.
 
 ---
 
@@ -97,7 +99,7 @@ cd proxbox
 ./proxbox-cli configs       # همه‌ی فایل‌های کانفیگ + نود + سرعت (ms)
 ./proxbox-cli protocols     # ss/vmess/vless/trojan/hysteria2/anytls/privoxy/burp/quic/pac/... + ms
 ./proxbox-cli web           # پنل وب Django: همه پروتکل‌ها + ms روی http://SERVER_IP:8009/
-./proxbox-cli layers        # وضعیت Tor/WARP/DNS tunnel/V2Ray (اختیاری)
+./proxbox-cli layers        # وضعیت Tor / DNS tunnel / V2Ray (اختیاری)
 ./proxbox-cli selftest      # تست یک‌باره‌ی منابع/پروتکل‌ها/لایه‌ها/کانفیگ‌ها
 ./proxbox-cli list          # گروه‌ها + نود فعلی + سرعت (ms)
 ./proxbox-cli test          # IP خروجی + زمان رفت‌وبرگشت (ms) هر پورت
@@ -202,11 +204,14 @@ proxbox/
 | `./proxbox-cli update --offline` | فقط کش/seed را دوباره بارگذاری کن (بدون دانلود) |
 | `./proxbox-cli protocols` | تعداد نود هر پروتکل + سریع‌ترین ms اندازه‌گیری‌شده |
 | `./proxbox-cli protocols --test` | تست مجدد سلامت، سپس رتبه‌بندی هر پروتکل |
-| `./proxbox-cli web` | پنل وب Django روی پورت 8009: همه پروتکل‌ها/سرورها + ms (کمترین اول)، دکمه رفرش همه یا یک پروتکل |
+| `./proxbox-cli web` | پنل وب Django روی پورت 8009: همه پروتکل‌ها/سرورهای زنده + ms (کمترین اول)، پنهان‌بودن سرورهای مرده به‌صورت پیش‌فرض، دکمه‌های رفرش/حذف/کشف |
 | `./web.sh` | همان پنل وب (میان‌بر؛ پس از نصب: `proxbox-web`) |
-| `./proxbox-cli layers` | Tor / WARP / DNS tunnel / V2Ray: پورت، باز/بسته، ms |
-| `./proxbox-cli layers --start tor` | اجرای `layers.tor.start_command` (یا warp-plus برای WARP) |
-| `./proxbox-cli warp --setup` | ثبت رایگان حساب Cloudflare WARP (پروفایل wgcf) |
+| `./proxbox-cli layers` | Tor / DNS tunnel / V2Ray: پورت، باز/بسته، ms |
+| `./proxbox-cli layers --start tor` | اجرای `layers.tor.start_command` |
+| `./proxbox-cli prune` | حذف نودهای قطعی مرده/تایم‌اوت/`>650ms` از کش providerها (`--dry-run`، `--json`) |
+| `./proxbox-cli discover --status` | منابع کشف رایگان Shadowsocks / V2Ray و تعداد ذخیره‌شده‌ها |
+| `./proxbox-cli discover --apply` | دریافت/تست منابع رایگان Shadowsocks / V2Ray (`<=650ms`)، ذخیره‌ی سریع‌ترین‌ها و بازسازی کانفیگ‌ها |
+| `./proxbox-cli discover --kind shadowsocks` | محدودکردن کشف به `shadowsocks` یا `v2ray` (نام‌های جایگزین: `ss`، `vless`، `vmess`، `all`) |
 | `./proxbox-cli selftest` | منابع + پروتکل‌ها + لایه‌ها + IP خروجی/ms همه‌ی کانفیگ‌ها |
 | `./proxbox-cli seed --export --limit 80` | کپی کش فعلی در `seeds/providers/` |
 | `./proxbox-cli seed --restore` | برگرداندن `seeds/providers/` به `runtime/providers/` |
@@ -235,7 +240,7 @@ proxbox/
 |---|---|
 | `url` | آدرس اشتراک. پیش‌فرض سایتمر: `https://shadowmere.xyz/api/b64sub`. هر subscription سازگار با clash/base64 دیگری (v2ray، کلیش و ...) را می‌توانید بگذارید |
 | `mirror_url` | آینه پشتیبان؛ در `doctor` و `list-sources` اگر آدرس اصلی نشد امتحان می‌شود |
-| `user_agent` | ⚠️ حیاتی: سایتمر پشت Cloudflare است؛ باید UA شبیه مرورگر باشد وگرنه 403 می‌گیرید |
+| `user_agent` | User-Agent شبیه مرورگر برای دریافت منابع رایگان (بعضی منابع بدون آن 403 می‌دهند) |
 | `interval_seconds` | فاصله‌ی رفرش خودکار اشتراک (پیش‌فرض 1800 = هر ۳۰ دقیقه) |
 | `exclude_filter` | regex اسم نودهایی که حذف شوند؛ پیش‌فرض نودهای ایران. خالی بگذارید تا همه بمانند |
 | `protocols` | نوع لینک‌هایی که از این منبع نگه داشته شود (پیش‌فرض همه: ss/vmess/vless/trojan/hysteria2/tuic/anytls/socks5/http/privoxy/burp/quic/pac) |
@@ -246,7 +251,7 @@ proxbox/
 
 ### بخش `subscriptions` — چند منبع رایگان هم‌زمان
 هر آیتم یک provider مستقل در `runtime/providers/<name>.yaml` می‌سازد و در
-پروتکل‌های تجمیعی هم شرکت می‌کند. فایل پیش‌فرض settings.yaml ۱۷ منبع رایگان دارد.
+پروتکل‌های تجمیعی هم شرکت می‌کند. فایل پیش‌فرض settings.yaml ۲۶ منبع رایگان دارد، از جمله منابع اضافه‌ی Shadowsocks و V2Ray.
 
 | فیلد | معنی |
 |---|---|
@@ -282,23 +287,26 @@ HTTP با برچسب خودشان‌اند و `pac` از فایل‌های `Find
 | `secret` | رزرو برای استقرار پشت reverse proxy |
 
 اجرا: `./proxbox-cli web` یا `./web.sh` → `http://SERVER_IP:8009/`.
-دکمه‌های صفحه همه‌ی منابع را (یا فقط یک پروتکل را) در پس‌زمینه رفرش می‌کنند و
-ستون ID همان شناسه‌ی `./px ID` / `./sx ID` است.
+پنل وب سرورهای مرده را به‌صورت پیش‌فرض پنهان می‌کند؛ با تیک **Show dead
+servers** (یا پارامتر `?include_dead=1` در `/api/servers`) می‌توانید آن‌ها را هم
+ببینید. دکمه‌ها در پس‌زمینه همه‌ی منابع (یا یک پروتکل) را رفرش می‌کنند،
+نودهای مرده/`>650ms` را حذف می‌کنند و سرورهای رایگان Shadowsocks / V2Ray را
+کشف می‌کنند؛ ستون ID همان شناسه‌ی `./px ID` / `./sx ID` است.
 
 ### بخش `layers` و `chain_layers` — لایه‌های انتقال خارجی (اختیاری)
 | فیلد | معنی |
 |---|---|
 | `layers.<name>.enabled` | `true` / `false` / `auto` (auto = اگر پورت محلی‌اش باز باشد فعال) |
-| `layers.<name>.kind` | `socks5` / `wireguard` / `auto` / `protocol` |
-| `layers.<name>.server` / `port` | نقطه‌ی SOCKS محلی (Tor 9050، WARP 40000، DNS 7300، V2Ray 10808) |
+| `layers.<name>.kind` | `socks5` / `auto` / `protocol` |
+| `layers.<name>.server` / `port` | نقطه‌ی SOCKS محلی (Tor 9050، DNS 7300، V2Ray 10808) |
 | `layers.<name>.listen_port` / `socks_port` | پورت‌های مستقل همان لایه (1151-1154 / 2151-2154) |
 | `layers.<name>.port_offset` | کانفیگ ترکیبی از `task.port + port_offset` استفاده می‌کند (100/200/300/400) |
 | `layers.<name>.start_command` | فرمان اختیاری برای `layers --start <name>` |
 | `chain_layers` | مثلاً `[tor]` = برای هر task یک کانفیگ `-via-tor` هم ساخته شود |
 
 برای ترکیب فقط یک task از `chain: [tor]` داخل همان task استفاده کنید.
-لایه‌ها رایگان‌اند ولی به سرویس محلی خودشان نیاز دارند (پکیج Tor، warp-plus یا
-پروفایل WireGuard وگcf، dnstt-client، یا inbound SOCKS محلی xray/v2ray).
+لایه‌ها رایگان‌اند ولی به سرویس محلی خودشان نیاز دارند (پکیج Tor،
+dnstt-client / slipstream، یا inbound SOCKS محلی xray/v2ray).
 
 ### بخش `general`
 | فیلد | معنی |
@@ -322,6 +330,22 @@ HTTP با برچسب خودشان‌اند و `pac` از فایل‌های `Find
 | `replace_slower` | جایگزینی نود زنده ولی خیلی کند در گروه‌های select |
 | `slower_margin_ms` | حداقل اختلاف ms برای جایگزینی یک نود زنده |
 | `watchdog_minutes` | بازه‌ی کران‌جاب جایگزینی سرور مرده/کند (پیش‌فرض ۲ دقیقه) |
+
+### بخش `prune` و `discovery` — حذف خودکار و کشف سرورهای رایگان
+| فیلد | معنی |
+|---|---|
+| `prune.enabled` | حذف نودهای قطعی مرده/تایم‌اوت/`>650ms` (پیش‌فرض `true`) |
+| `prune.after_refresh` / `after_run` / `after_test` | اجرای خودکار پس از رفرش، پایان فرمان یا تست سلامت |
+| `prune.min_failures` | تعداد خطاهای تایم‌اوت تأییدشده برای حذف نود |
+| `prune.max_remove_percent` | سقف ایمنی حذف در هر منبع (`0` = بدون سقف) |
+| `prune.max_delay_ms` | حذف نودهای کندتر از این مقدار (سقف سخت 650ms؛ کمتر مجاز است) |
+| `discovery.enabled` | فعال‌بودن کشف رایگان (پیش‌فرض `true`) |
+| `discovery.max_ms` | بیشترین تأخیر TCP قابل‌قبول (پیش‌فرض/سقف **650ms**؛ کمتر مجاز) |
+| `discovery.limit` | بیشترین تعداد سرور قابل‌قبول برای هر خانواده (پیش‌فرض 12) |
+| `discovery.timeout` / `workers` | مهلت تست TCP (ثانیه) و تعداد تست‌های هم‌زمان |
+| `discovery.shadowsocks_sources` | آدرس اشتراک عمومی یا لینک اشتراکی `ss://` |
+| `discovery.v2ray_sources` | آدرس اشتراک عمومی یا لینک اشتراکی `vless://` / `vmess://` |
+| `discovered.shadowsocks` / `discovered.v2ray` | بلوک مدیریت‌شده‌ی نوشته‌شده توسط `discover --apply`؛ هنگام بارگذاری با `static_proxies` ادغام می‌شود |
 
 ### بخش `tasks` — قلب شخصی‌سازی
 هر task سه چیز می‌سازد: پورت محلی + گروه نود + کانفیگ proxychains.
@@ -495,7 +519,7 @@ git -c http.proxy=socks5h://127.0.0.1:2081 clone https://github.com/org/repo.git
 - آپدیت منابع **خودکار** است: کران‌جابی که `install.sh` نصب می‌کند هر
   `interval_seconds` (پیش‌فرض ۳۰ دقیقه) `proxbox-cli update` را اجرا می‌کند؛
   منابع با پایتون دانلود و در `runtime/providers/*.yaml` کش می‌شوند و mihomo
-  از همان فایل محلی می‌خواند (مقاوم در برابر timeout های Cloudflare).
+  از همان فایل محلی می‌خواند (مقاوم در برابر تایم‌اوت و اختلال شبکه).
   دو کران‌جاب خودکار نصب می‌شود: رفرش منابع هر ۳۰ دقیقه و watchdog
   جایگزینی سرور مرده/کند هر ۲ دقیقه. نصب/حذف دستی:
   `./proxbox-cli autoupdate --install` / `./proxbox-cli autoupdate --remove`
@@ -655,7 +679,7 @@ curl.exe --socks5-hostname 127.0.0.1:2081 https://api.ipify.org
 
 **آیا می‌توانم چند subscription داشته باشم؟** بله — کافی است در `settings.yaml`
 زیر `subscriptions:` چند منبع بنویسید (هر کدام provider مستقل + مشارکت در
-پروتکل‌ها). فایل پیش‌فرض ۱۷ منبع رایگان دارد؛ بدون تغییر کد، فقط
+پروتکل‌ها). فایل پیش‌فرض ۲۶ منبع رایگان دارد؛ بدون تغییر کد، فقط
 `./proxbox-cli setup` را اجرا کنید.
 
 **مصرف منابع؟** mihomo با چند صد نود و health-check حدوداً 30–120MB RAM
@@ -664,13 +688,15 @@ curl.exe --socks5-hostname 127.0.0.1:2081 https://api.ipify.org
 
 ## ۱۶) پروتکل‌ها و لایه‌های رایگان + اجرای کاملاً آفلاین
 
-این نسخه چهار لایه‌ی انتقال اختیاری و هشت provider پروتکلی اضافه کرده است.
-همه چیز رایگان است؛ هیچ اکانت یا سرور پولی لازم نیست.
+همه چیز رایگان است؛ هیچ اکانت یا سرور پولی لازم نیست. لایه‌های انتقال اختیاری
+(Tor، تونل DNS، V2Ray) و providerهای هر پروتکل به‌طور خودکار از منابع رایگان
+ساخته می‌شوند.
 
 **providerهای پروتکل و کانفیگ‌های مستقل**
 
-هر منبع به `ss`، `vmess`، `vless`، `trojan`، `hysteria2`، `tuic` و `anytls`
-تجزیه و در `runtime/providers/proto-<name>.yaml` تجمیع می‌شود. نودهای VLESS
+هر منبع به خانواده‌های `ss`، `vmess`، `vless`، `v2ray`، `trojan`، `hysteria2`،
+`tuic`، `anytls`، `socks5`، `socks`، `mixed`، `http`، `privoxy`، `burp`، `quic`
+و `pac` تجزیه و در `runtime/providers/proto-<name>.yaml` تجمیع می‌شود. نودهای VLESS
 دارای XTLS-Reality در `proto-reality.yaml` هم کپی می‌شوند — پروتکلی مقاوم‌تر
 در برابر DPI. هر پروتکل کانفیگ مستقل با پورت خودش دارد:
 
@@ -684,6 +710,8 @@ curl.exe --socks5-hostname 127.0.0.1:2081 https://api.ipify.org
 | `proto-ss` | 1106 | 2106 | Shadowsocks |
 | `proto-anytls` | 1107 | 2107 | AnyTLS |
 | `proto-tuic` | 1108 | 2108 | TUIC |
+| `proto-socks5` / `proto-socks` / `proto-mixed` | 1114 / 1116 / 1117 | 2114 / 2116 / 2117 | استخرهای SOCKS5 / SOCKS / mixed |
+| `proto-v2ray` | 1115 | 2115 | خانواده‌ی V2Ray (VLESS + VMess) |
 
 ```bash
 ./proxbox-cli protocols          # تعداد نود + سریع‌ترین نود هر پروتکل (ms)
@@ -696,21 +724,18 @@ curl.exe --socks5-hostname 127.0.0.1:2081 https://api.ipify.org
 | لایه | نقطه‌ی پیش‌فرض | نیازمندی رایگان |
 |---|---|---|
 | `tor` | `127.0.0.1:9050` | `sudo apt install tor` |
-| `warp` | `127.0.0.1:40000` | `./proxbox-cli warp --setup` (WireGuard) یا `bin/warp-plus` |
 | `dnstunnel` | `127.0.0.1:7300` | پل SOCKS از `dnstt-client` / `slipstream` |
 | `v2ray` | `127.0.0.1:10808` | inbound SOCKS محلی `xray`/`v2ray` |
 
 هر لایه هم **مستقل** استفاده می‌شود (`layer-tor` روی 1151/2151 و ...) و هم
 **ترکیبی با همه‌ی کانفیگ‌ها**: با `chain_layers` پیش‌فرض
-`[tor, warp, dnstunnel, v2ray]`، به‌محض بالا آمدن سرویس محلی، برای هر task
-کانفیگ‌هایی مثل `task1-eu-via-tor` و `proto-reality-via-warp` ساخته می‌شود؛
-هر کدام پورت mixed/SOCKS و ms مستقل خودش را در `configs` دارد.
+`[tor, dnstunnel, v2ray]`، به‌محض بالا آمدن سرویس محلی، برای هر task کانفیگ‌هایی
+مثل `task1-eu-via-tor` و `proto-reality-via-v2ray` ساخته می‌شود؛ هر کدام پورت
+mixed/SOCKS و ms مستقل خودش را در `configs` دارد.
 
 ```bash
 ./proxbox-cli layers                 # نقطه‌ی اتصال، باز/بسته، ms، تعداد کانفیگ ترکیبی
 ./proxbox-cli layers --start tor     # اجرای layers.tor.start_command
-./proxbox-cli warp --setup           # حساب رایگان WARP + پروفایل WireGuard
-./proxbox-cli warp --test            # اندازه‌گیری ms لایه WARP
 ./proxbox-cli selftest               # منابع + پروتکل‌ها + لایه‌ها + IP خروجی
 ```
 
@@ -735,3 +760,70 @@ curl.exe --socks5-hostname 127.0.0.1:2081 https://api.ipify.org
 منتشر نمی‌کند). بقیه‌ی فایل‌ها با `setup --offline` محلی ساخته می‌شوند.
 نودهای رایگان منقضی می‌شوند، پس seed را یک کش شروع در نظر بگیرید و هر زمان
 اینترنت داشتید تازه‌اش کنید.
+
+## ۱۷) کشف رایگان، حذف خودکار و فیلتر سرورهای مرده در پنل
+
+### کشف رایگان Shadowsocks / V2Ray
+
+بخش `discovery:` در `settings.yaml` آدرس اشتراک‌های عمومی (یا لینک‌های
+اشتراکی تکی) را زیر `shadowsocks_sources` و `v2ray_sources` نگه می‌دارد. کشف
+آن‌ها را دریافت می‌کند، نودهای Shadowsocks و خانواده‌ی V2Ray (`vless`/`vmess`)
+را پارس می‌کند، هر کاندید را با TCP تست می‌کند، سرورهای قابل‌دسترس با تأخیر
+کمتر یا مساوی `max_ms` (پیش‌فرض و سقف سخت **650ms**) را نگه می‌دارد و
+سریع‌ترین‌های هر خانواده را تا سقف `limit` ذخیره می‌کند.
+
+```bash
+./proxbox-cli discover --status             # منابع تنظیم‌شده + تعداد ذخیره‌شده
+./proxbox-cli discover --apply              # تست و ذخیره‌ی سرورهای پذیرفته‌شده
+./proxbox-cli discover --dry-run            # فقط تست (بدون تغییر settings)
+./proxbox-cli discover --kind v2ray --apply # فقط یک خانواده (ss/vless/vmess هم قبول است)
+./proxbox-cli discover --apply --json       # خروجی ماشین‌خوان
+```
+
+با `--apply` دیکشنری‌های کامل پروکسی mihomo در بلوک مدیریت‌شده‌ی
+`discovered:` (`discovered.shadowsocks` و `discovered.v2ray`) نوشته می‌شوند و
+کامنت‌های بقیه‌ی `settings.yaml` دست‌نخورده می‌مانند. `load_settings` آن‌ها را
+در `static_proxies` ادغام می‌کند، متادیتای کشف (`latency_ms`، `source`،
+`free` و ...) را حذف می‌کند و اندپوینت‌های تکراری را یکتا می‌کند. اگر دریافت
+یک منبع شکست بخورد، ورودی‌های قبلی همان بخش حفظ می‌شوند؛ اجرای جزئی (مثلاً
+فقط `v2ray`) بخش دیگر را پاک نمی‌کند. کانفیگ‌ها بازسازی و در صورت روشن‌بودن
+mihomo ری‌لود می‌شود.
+
+در پنل Django (`./proxbox-cli web`) پنل کشف تعداد منابع، تعداد ذخیره‌شده‌ها،
+سقف‌ها و نتیجه‌ی آخرین اجرا را نشان می‌دهد و دکمه‌های **Discover & apply** و
+**Probe only** با `POST /api/discovery` کار می‌کنند. وضعیت از
+`GET /api/discovery/status` و بدنه‌ی `/api/servers` هم در دسترس است.
+
+### حذف خودکار نودهای مرده / `>650ms`
+
+سیاست سخت تأخیر **650ms** است: نودهای مرده و سرورهای کندتر از 650ms هرگز
+قابل‌استفاده حساب نمی‌شوند. بخش `prune:` حذف خودکار را پس از رفرش منابع،
+اجرای فرمان‌ها و تست سلامت کنترل می‌کند (`min_failures`، سقف اختیاری
+`max_remove_percent` و `max_delay_ms` که به 650ms محدود می‌شود). نودهای تست‌نشده
+می‌مانند. حذف، کش providerهای منبع، providerهای پروتکل، `runtime/fastest.*`،
+کانفیگ mihomo را بازسازی و mihomo را خودکار ری‌لود می‌کند.
+
+```bash
+./proxbox-cli prune                 # حذف فوری مرده/تایم‌اوت/>650ms
+./proxbox-cli prune --dry-run       # فقط پیش‌نمایش
+./proxbox-cli prune --healthcheck   # اول تست سلامت تازه
+./proxbox-cli maintain              # اصلاح سیاست سریع‌ترین نود در گروه‌های select
+```
+
+پنل وب `GET /api/prune` و `POST /api/prune` (`{"dry_run": true}` یا
+`{"healthcheck": true}`) را با وضعیت زنده ارائه می‌دهد.
+
+### فیلتر سرورهای مرده در پنل
+
+`GET /api/servers` به‌صورت پیش‌فرض ردیف‌هایی با وضعیت `dead` را پنهان می‌کند؛
+سرورهای زنده و ناشناخته/تست‌نشده قابل مشاهده می‌مانند. با
+`include_dead=1` (یا `show_dead=true`) سرورهای مرده هم برمی‌گردند. پاسخ شامل
+`total_servers`، `all_servers`، `hidden_dead` و `include_dead` است و خلاصه‌ی
+کارت هر پروتکل همچنان تعداد کل/زنده را دارد. در رابط وب تیک **Show dead
+servers** کوئری API را تغییر می‌دهد.
+
+### تست‌ها
+
+```bash
+venv/bin/python -m unittest discover -s tests -v
+```

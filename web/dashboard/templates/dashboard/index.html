@@ -232,6 +232,25 @@
   .filter-pop .fp-foot button[data-act=clear]{color:var(--red);border-color:rgba(255,107,122,.35);
     background:rgba(255,107,122,.06);font-size:11px}
   .filter-pop .fp-foot button[data-act=clear]:hover{border-color:var(--red)}
+  /* dashboard panels (prune / discovery) */
+  .panel{margin:0 0 22px;border:1px solid var(--line);border-radius:16px;
+    background:var(--panel);box-shadow:var(--shadow);padding:15px 16px}
+  .panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .panel-head h2{margin:0;font-size:16px;display:flex;align-items:center;gap:8px}
+  .panel-actions{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+  .panel-actions input{min-width:190px;min-height:34px;padding:6px 9px;font-size:12px}
+  .panel-actions button{min-height:34px;padding:6px 10px;font-size:11px}
+  .panel-actions button:disabled{opacity:.55;cursor:wait}
+  .panel-sep{color:var(--muted);font-size:12px}
+  .panel-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:9px;margin-top:12px}
+  .panel-cell{border:1px solid var(--line);border-radius:11px;background:var(--panel2);padding:10px 11px}
+  .panel-cell .k{font-size:10px;color:var(--muted);margin-bottom:4px}
+  .panel-cell .v{font-size:13px;font-weight:700;overflow-wrap:anywhere}
+  .panel-cell .v.mono{font-size:12px}
+  .panel-table{margin-top:12px}
+  .panel-table table{min-width:780px}
+  .panel-error{color:var(--red);font-size:12px;margin-top:8px}
+  .panel-ok{color:var(--green);font-size:12px;margin-top:8px}
   @media(max-width:760px){
     .wrap{padding:18px 12px 50px}
     .toolbar{align-items:stretch}
@@ -305,6 +324,7 @@
     <button id="reloadBtn" class="ghost" data-i18n="btn.reload">⟳ بازخوانی</button>
     <div class="spacer"></div>
     <label class="compact"><input type="checkbox" id="autoBox"> <span data-i18n="btn.auto">بروزرسانی خودکار ۳۰ ثانیه</span></label>
+    <label class="compact"><input type="checkbox" id="showDeadBox"> <span data-i18n="btn.show_dead">نمایش سرورهای مرده</span></label>
     <input type="search" id="searchBox" data-i18n-placeholder="toolbar.search" placeholder="جستجو در نام سرور، IP، پروتکل...">
   </div>
 
@@ -312,6 +332,35 @@
     <b data-i18n="job.title">وضعیت بروزرسانی:</b> <span id="jobStatus">-</span>
     <div class="jobsteps" id="jobSteps"></div>
   </div>
+
+  <section id="prunePanel" class="panel" aria-live="polite">
+    <div class="panel-head">
+      <h2><span data-i18n="prune.title">حذف خودکار سرورهای مرده / تایم‌اوت‌شده</span>
+        <span id="pruneBadge" class="badge">—</span></h2>
+      <div class="panel-actions">
+        <button type="button" id="pruneBtn" class="primary small" data-i18n="prune.run">حذف سرورهای مرده</button>
+        <button type="button" id="pruneDryBtn" class="ghost small" data-i18n="prune.dry">پیش‌نمایش حذف (بدون تغییر)</button>
+        <button type="button" id="pruneCheckBtn" class="ghost small" data-i18n="prune.check">تست سلامت + حذف مرده‌ها</button>
+      </div>
+    </div>
+    <div id="pruneError" class="panel-error" hidden></div>
+    <div id="pruneOk" class="panel-ok" hidden></div>
+    <div class="panel-grid" id="pruneGrid"></div>
+  </section>
+
+  <section id="discoveryPanel" class="panel" aria-live="polite">
+    <div class="panel-head">
+      <h2><span data-i18n="disc.title">کشف رایگان Shadowsocks / V2Ray (کم‌ترین ms)</span>
+        <span id="discBadge" class="badge">—</span></h2>
+      <div class="panel-actions">
+        <button type="button" id="discBtn" class="primary small" data-i18n="disc.run">کشف و افزودن خودکار</button>
+        <button type="button" id="discDryBtn" class="ghost small" data-i18n="disc.dry">فقط بررسی (بدون ذخیره)</button>
+      </div>
+    </div>
+    <div id="discError" class="panel-error" hidden></div>
+    <div id="discOk" class="panel-ok" hidden></div>
+    <div class="panel-grid" id="discGrid"></div>
+  </section>
 
   <div id="cards" class="cards"></div>
 
@@ -456,7 +505,44 @@ const I18N = {
     "foot.web.b": "یا",
     "foot.web.c": "— آدرس:",
     "foot.use.a": "استفاده از یک پروتکل/کانفیگ:",
-    "foot.line3": "دکمه بروزرسانی، منابع رایگان را دوباره دانلود می‌کند، provider پروتکل انتخابی را در mihomo reload می‌کند و همه‌ی نودها را health-check می‌کند؛ نتیجه از کمترین ms مرتب نمایش داده می‌شود."
+    "foot.line3": "دکمه بروزرسانی، منابع رایگان را دوباره دانلود می‌کند، provider پروتکل انتخابی را در mihomo reload می‌کند و همه‌ی نودها را health-check می‌کند؛ نتیجه از کمترین ms مرتب نمایش داده می‌شود.",
+    "prune.title": "حذف خودکار سرورهای مرده / تایم‌اوت‌شده / بالای ۶۵۰ms",
+    "prune.run": "حذف سرورهای مرده",
+    "prune.dry": "پیش‌نمایش حذف (بدون تغییر)",
+    "prune.check": "تست سلامت + حذف مرده‌ها",
+    "prune.k.state": "وضعیت خودکار",
+    "prune.k.triggers": "بعد از رفرش / اجرا / تست",
+    "prune.k.threshold": "حداقل خطای لازم",
+    "prune.k.delay": "سقف تاخیر (حذف بالای ۶۵۰ms)",
+    "prune.k.last": "آخرین نتیجه",
+    "prune.k.removed": "حذف‌شده",
+    "prune.on": "فعال",
+    "prune.off": "غیرفعال",
+    "prune.yes": "بله",
+    "prune.no": "خیر",
+    "prune.last.none": "هنوز اجرا نشده",
+    "prune.last.summary": "{removed} حذف‌شده، {kept} نگه‌داشته‌شده، {sources} منبع",
+    "prune.running": "در حال حذف/تست سرورهای مرده...",
+    "prune.done": "حذف خودکار تمام شد: {removed} نود مرده حذف شد",
+    "prune.dry.done": "پیش‌نمایش: {removed} نود مرده قابل حذف است (تغییری اعمال نشد)",
+    "prune.error": "خطا در حذف خودکار: {error}",
+    "disc.title": "کشف رایگان Shadowsocks / V2Ray (کم‌ترین ms)",
+    "disc.run": "کشف و افزودن خودکار",
+    "disc.dry": "فقط بررسی (بدون ذخیره)",
+    "disc.k.state": "وضعیت کشف",
+    "disc.k.limits": "بازه ms / حد / timeout",
+    "disc.k.servers": "منابع کشف‌شده (Shadowsocks / V2Ray)",
+    "disc.k.source": "منبع Shadowsocks",
+    "disc.k.v2ray": "منبع V2Ray",
+    "disc.k.applied": "افزوده‌شده به تنظیمات",
+    "disc.v.none": "بدون منبع",
+    "disc.last.none": "هنوز اجرا نشده",
+    "disc.last.summary": "{shadowsocks} Shadowsocks، {v2ray} V2Ray",
+    "disc.running": "در حال بررسی سرورهای رایگان Shadowsocks / V2Ray...",
+    "disc.done": "کشف انجام شد: {shadowsocks} Shadowsocks، {v2ray} V2Ray",
+    "disc.error": "خطا در کشف: {error}",
+    "btn.show_dead": "نمایش سرورهای مرده",
+    "servers.hidden_dead": "{n} سرور مرده پنهان شده"
   },
   en: {
     "page.title": "ProxBox — Free protocols & servers panel",
@@ -543,7 +629,44 @@ const I18N = {
     "foot.web.b": "or",
     "foot.web.c": "— URL:",
     "foot.use.a": "Use a protocol/config:",
-    "foot.line3": "The refresh button re-downloads the free sources, reloads the selected protocol provider in mihomo and health-checks all nodes; results are sorted from lowest ms."
+    "foot.line3": "The refresh button re-downloads the free sources, reloads the selected protocol provider in mihomo and health-checks all nodes; results are sorted from lowest ms.",
+    "prune.title": "Automatic dead / timed-out / >650ms server removal",
+    "prune.run": "Prune dead servers",
+    "prune.dry": "Preview pruning (dry run)",
+    "prune.check": "Health-check + prune dead",
+    "prune.k.state": "Auto state",
+    "prune.k.triggers": "After refresh / run / test",
+    "prune.k.threshold": "Min failures",
+    "prune.k.delay": "Delay cap (remove >650ms)",
+    "prune.k.last": "Last result",
+    "prune.k.removed": "Removed",
+    "prune.on": "enabled",
+    "prune.off": "disabled",
+    "prune.yes": "yes",
+    "prune.no": "no",
+    "prune.last.none": "not run yet",
+    "prune.last.summary": "{removed} removed, {kept} kept, {sources} source(s)",
+    "prune.running": "Pruning/testing dead servers...",
+    "prune.done": "Auto-prune finished: {removed} dead node(s) removed",
+    "prune.dry.done": "Preview: {removed} dead node(s) would be removed (nothing changed)",
+    "prune.error": "Prune failed: {error}",
+    "disc.title": "Free low-ms Shadowsocks / V2Ray discovery",
+    "disc.run": "Discover & apply free servers",
+    "disc.dry": "Probe only (dry run)",
+    "disc.k.state": "Discovery state",
+    "disc.k.limits": "ms cap / limit / timeout",
+    "disc.k.servers": "Discovery sources (Shadowsocks / V2Ray)",
+    "disc.k.source": "Shadowsocks sources",
+    "disc.k.v2ray": "V2Ray sources",
+    "disc.k.applied": "Applied to settings",
+    "disc.v.none": "none configured",
+    "disc.last.none": "not run yet",
+    "disc.last.summary": "{shadowsocks} Shadowsocks, {v2ray} V2Ray",
+    "disc.running": "Probing free Shadowsocks / V2Ray servers...",
+    "disc.done": "Discovery finished: {shadowsocks} Shadowsocks, {v2ray} V2Ray",
+    "disc.error": "Discovery failed: {error}",
+    "btn.show_dead": "Show dead servers",
+    "servers.hidden_dead": "{n} dead server(s) hidden"
   }
 };
 
@@ -560,6 +683,7 @@ const state = {
   protocol: "all",
   data: null,
   search: "",
+  includeDead: false,
   shown: 400,
   auto: false,
   autoTimer: null,
@@ -1051,7 +1175,8 @@ function initColumnFilters() {
 
 async function load(keepScroll) {
   try {
-    const res = await fetch(`/api/servers?protocol=${encodeURIComponent(state.protocol)}`, {cache:"no-store"});
+    const deadParam = state.includeDead ? "&include_dead=1" : "";
+    const res = await fetch(`/api/servers?protocol=${encodeURIComponent(state.protocol)}${deadParam}`, {cache:"no-store"});
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || "error");
     state.data = data;
@@ -1070,10 +1195,126 @@ function render(keepScroll) {
   dot.className = "dot " + (data.controller ? "ok" : "bad");
   text.textContent = data.controller ? t("ctrl.ok") : t("ctrl.bad");
 
+  renderPrune(data.prune || {});
+  renderDiscovery(data.discovery || {});
   renderCards(data.protocols || []);
   renderTasks(data.tasks || []);
   renderServers();
   if (!keepScroll) window.scrollTo({top: 0, behavior: "smooth"});
+}
+
+function renderPrune(pr) {
+  const badge = $("#pruneBadge");
+  if (badge) {
+    badge.textContent = pr.enabled ? t("prune.on") : t("prune.off");
+    badge.className = "badge " + (pr.enabled ? "alive" : "unknown");
+  }
+  const grid = $("#pruneGrid");
+  if (grid) {
+    const last = pr.last;
+    const lastText = last
+      ? t("prune.last.summary", {removed: last.removed || 0, kept: last.kept || 0, sources: (last.sources || []).length})
+      : t("prune.last.none");
+    const cells = [
+      [t("prune.k.state"), pr.enabled ? t("prune.on") : t("prune.off")],
+      [t("prune.k.triggers"), `refresh=${pr.after_refresh ? t("prune.yes") : t("prune.no")} · run=${pr.after_run ? t("prune.yes") : t("prune.no")} · test=${pr.after_test ? t("prune.yes") : t("prune.no")}`],
+      [t("prune.k.threshold"), `min_failures=${pr.min_failures ?? 1} · cap=${pr.max_remove_percent || 0}%`],
+      [t("prune.k.delay"), `${pr.max_delay_ms ?? 650} ms — dead/timeout/>650ms removed`],
+      [t("prune.k.last"), last ? lastText : t("prune.last.none")],
+      [t("prune.k.removed"), last ? String(last.removed || 0) : "—"]
+    ];
+    grid.innerHTML = cells.map(([k, v]) => `<div class="panel-cell"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("");
+  }
+}
+
+function renderDiscovery(ds) {
+  const badge = $("#discBadge");
+  if (badge) {
+    badge.textContent = ds.enabled ? t("prune.on") : t("prune.off");
+    badge.className = "badge " + (ds.enabled ? "alive" : "unknown");
+  }
+  const grid = $("#discGrid");
+  if (grid) {
+    const ss = ds.shadowsocks || {};
+    const v2 = ds.v2ray || {};
+    const last = ds.last;
+    let lastText = t("disc.last.none");
+    if (last) {
+      lastText = t("disc.last.summary", {
+        shadowsocks: last.shadowsocks ? (last.shadowsocks.accepted || []).length : 0,
+        v2ray: last.v2ray ? (last.v2ray.accepted || []).length : 0
+      });
+    }
+    const cells = [
+      [t("disc.k.state"), ds.enabled ? t("prune.on") : t("prune.off")],
+      [t("disc.k.limits"), `${ds.max_ms ?? 650} ms / ${ds.limit ?? 8} / ${ds.timeout ?? 2}s`],
+      [t("disc.k.servers"), `Shadowsocks=${ss.configured_sources || 0} · V2Ray=${v2.configured_sources || 0}`],
+      [t("disc.k.source"), ss.sources && ss.sources.length ? `${ss.sources.length}` : t("disc.v.none")],
+      [t("disc.k.v2ray"), v2.sources && v2.sources.length ? `${v2.sources.length}` : t("disc.v.none")],
+      [t("disc.k.applied"), `Shadowsocks=${ss.applied || 0} · V2Ray=${v2.applied || 0}`],
+      [t("disc.k.last"), lastText]
+    ];
+    grid.innerHTML = cells.map(([k, v]) => `<div class="panel-cell"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("");
+  }
+}
+
+async function pruneNow(mode) {
+  const err = $("#pruneError"), note = $("#pruneOk");
+  if (err) { err.hidden = true; err.textContent = ""; }
+  if (note) { note.hidden = false; note.textContent = t("prune.running"); }
+  const buttons = document.querySelectorAll("#pruneBtn,#pruneDryBtn,#pruneCheckBtn");
+  buttons.forEach((b) => { b.disabled = true; });
+  try {
+    const payload = {};
+    if (mode === "dry") payload.dry_run = true;
+    if (mode === "check") payload.healthcheck = true;
+    const res = await fetch("/api/prune", {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "X-CSRFToken": CSRF},
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || "error");
+    const st = data.prune || {};
+    if (note) note.textContent = mode === "dry"
+      ? t("prune.dry.done", {removed: st.removed || 0})
+      : t("prune.done", {removed: st.removed || 0});
+    await load(true);
+  } catch (e) {
+    if (note) { note.hidden = true; note.textContent = ""; }
+    if (err) { err.hidden = false; err.textContent = t("prune.error", {error: e.message}); }
+  } finally {
+    buttons.forEach((b) => { b.disabled = false; });
+  }
+}
+
+async function discoverNow(dry) {
+  const err = $("#discError"), note = $("#discOk");
+  if (err) { err.hidden = true; err.textContent = ""; }
+  if (note) { note.hidden = false; note.textContent = t("disc.running"); }
+  const buttons = document.querySelectorAll("#discBtn,#discDryBtn");
+  buttons.forEach((b) => { b.disabled = true; });
+  try {
+    const res = await fetch("/api/discovery", {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "X-CSRFToken": CSRF},
+      body: JSON.stringify({apply: !dry, dry_run: !!dry})
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || data.apply_error || "error");
+    if (note) {
+      note.textContent = t("disc.done", {
+        shadowsocks: data.shadowsocks ? (data.shadowsocks.accepted || []).length : 0,
+        v2ray: data.v2ray ? (data.v2ray.accepted || []).length : 0
+      });
+    }
+    await load(true);
+  } catch (e) {
+    if (note) { note.hidden = true; note.textContent = ""; }
+    if (err) { err.hidden = false; err.textContent = t("disc.error", {error: e.message}); }
+  } finally {
+    buttons.forEach((b) => { b.disabled = false; });
+  }
 }
 
 function renderCards(protocols) {
@@ -1147,7 +1388,9 @@ function renderServers() {
   const rows = all.slice(0, state.shown);
   const total = (state.data && state.data.total_servers)
     || (state.data && (state.data.servers || []).length) || all.length;
-  $("#serverCount").textContent = t("servers.count", {n: all.length, total});
+  const hiddenText = state.data && state.data.hidden_dead
+    ? ` — ${t("servers.hidden_dead", {n: state.data.hidden_dead})}` : "";
+  $("#serverCount").textContent = t("servers.count", {n: all.length, total}) + hiddenText;
   $("#moreBtn").style.display = all.length > state.shown ? "inline-block" : "none";
   if (!rows.length) {
     body.innerHTML = `<tr><td colspan="9" class="empty">${esc(t("servers.empty"))}</td></tr>`;
@@ -1252,10 +1495,20 @@ $("#protocolSelect").addEventListener("change", (event) => {
   state.protocol = event.target.value;
   load();
 });
+$("#pruneBtn").addEventListener("click", () => pruneNow("run"));
+$("#pruneDryBtn").addEventListener("click", () => pruneNow("dry"));
+$("#pruneCheckBtn").addEventListener("click", () => pruneNow("check"));
+$("#discBtn").addEventListener("click", () => discoverNow(false));
+$("#discDryBtn").addEventListener("click", () => discoverNow(true));
 $("#refreshBtn").addEventListener("click", refreshSelected);
 $("#reloadBtn").addEventListener("click", () => load(true));
 $("#moreBtn").addEventListener("click", () => { state.shown += 600; renderServers(); });
 $("#autoBox").addEventListener("change", (event) => { state.auto = event.target.checked; initAuto(); });
+$("#showDeadBox").addEventListener("change", (event) => {
+  state.includeDead = event.target.checked;
+  state.shown = 400;
+  load(true);
+});
 $("#searchBox").addEventListener("input", (event) => {
   state.search = event.target.value;
   state.shown = 400;

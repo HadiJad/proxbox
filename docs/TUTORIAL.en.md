@@ -21,8 +21,9 @@ live in `README.en.md`; here we only follow the practical path.
    the `~/proxbox` + `~/proxybox` compatibility symlinks, so you can run them
    from **any** directory.
 6. If you ran it with sudo: installed and enabled the systemd unit (auto-start on boot).
-7. Started mihomo, downloaded every free source in `settings.yaml` (seventeen by
-   default), aggregated the per-protocol providers and ran a smoke test.
+7. Started mihomo, downloaded every free source in `settings.yaml` (twenty-six
+   by default, including extra Shadowsocks/V2Ray pools), aggregated the
+   per-protocol providers, ran automatic dead/`>650ms` pruning and a smoke test.
 
 If you have not installed yet: `./install.sh` (or `sudo ./install.sh`).
 
@@ -99,7 +100,9 @@ git -c http.proxy=socks5://127.0.0.1:1081 clone ...
 
 ## Step 3b — free protocols and transport layers
 
-Eight protocol configs are generated automatically:
+Protocol configs are generated automatically for `ss`, `vmess`, `vless`,
+`v2ray`, `trojan`, `hysteria2`, `tuic`, `anytls`, `socks5`, `socks`, `mixed`,
+`http`, `privoxy`, `burp`, `quic`, `pac` and the `reality` subset:
 
 ```bash
 ./proxbox-cli protocols          # counts + fastest node/ms per protocol
@@ -107,20 +110,38 @@ Eight protocol configs are generated automatically:
 curl -x http://127.0.0.1:1101 https://api.ipify.org   # Reality (DPI-resistant)
 ```
 
-The four optional layers are Tor, WARP, a DNS tunnel and a local V2Ray/Xray
-SOCKS inbound. They work standalone and combined with every task:
+The three optional layers are Tor, a DNS tunnel and a local V2Ray/Xray SOCKS
+inbound. They work standalone and combined with every task:
 
 ```bash
 ./proxbox-cli layers                 # endpoints, open/closed, ms, chained count
 ./proxbox-cli layers --start tor     # if you configured a start_command
-./proxbox-cli warp --setup           # free WARP WireGuard profile (wgcf)
 ./proxbox-cli selftest               # sources + protocols + layers + exit IPs
 ```
 
 With `layers.tor.enabled: auto` (the default) and Tor running on `:9050`,
 `setup` creates `task1-eu-via-tor`, `proto-reality-via-tor`, … each on its own
 port and with its own ms in `configs`. Layers that are not installed are skipped
-safely. See README section 16 for the port table and WARP/DNS/V2Ray setup.
+safely. See README section 16 for the port table and layer setup.
+
+### Step 3c — free discovery, automatic pruning, and dashboard filter
+
+Discover free Shadowsocks / V2Ray servers from the configured public sources,
+or prune dead/`>650ms` nodes manually:
+
+```bash
+./proxbox-cli discover --status      # configured sources and applied counts
+./proxbox-cli discover --apply       # fetch/probe <=650ms servers and save them
+./proxbox-cli discover --dry-run     # probe only, do not modify settings
+./proxbox-cli prune --dry-run        # preview dead/timeout/>650ms cleanup
+./proxbox-cli prune                  # clean provider caches now
+```
+
+Accepted discovery results are stored in the managed `discovered:` block of
+`settings.yaml`, merged into `static_proxies` at load time, and loaded on the
+next config regeneration. The Django dashboard (`./proxbox-cli web`) exposes
+discover/prune buttons and hides dead servers by default; tick **Show dead
+servers** or request `/api/servers?include_dead=1` to include them.
 
 ## Step 4 — manual node selection (select group)
 
@@ -142,12 +163,15 @@ switched; `url-test` groups pick the best node themselves.)
 | Apply the fastest server to a task | `./proxbox-cli fastest --pick task2-fastest --index 1` |
 | See every config + node + ms | `./proxbox-cli configs` |
 | Per-protocol counts + fastest ms | `./proxbox-cli protocols` |
-| Layer status (Tor/WARP/DNS/V2Ray) | `./proxbox-cli layers` |
+| Layer status (Tor/DNS tunnel/V2Ray) | `./proxbox-cli layers` |
 | End-to-end self test | `./proxbox-cli selftest --quick` |
 | Run without internet | `./proxbox-cli setup --offline` |
 | Save the offline seed cache | `./proxbox-cli seed --export --limit 80` |
 | Re-test latency now | `./proxbox-cli configs --refresh` |
 | Replace dead/slow nodes now | `./proxbox-cli maintain` |
+| Prune dead/timeout/>650ms nodes | `./proxbox-cli prune` (automatic after refresh/run/test) |
+| Discover free Shadowsocks/V2Ray | `./proxbox-cli discover --apply` |
+| Show discovery source status | `./proxbox-cli discover --status` |
 | Refresh subscription now | `./proxbox-cli update` |
 | Update ProxBox itself | `./update.sh` / `./install.sh --update` |
 | Rebuild without git pull | `./install.sh --refresh` |
@@ -208,9 +232,11 @@ Then `setup && restart`. Your server appears inside select groups
 | `proxychains4` still runs the apt binary | `hash -r` or open a new shell; `command -v proxychains4` must be `/usr/local/bin` or `~/.local/bin` |
 | `ms n/a` in `configs` | mihomo is stopped or the node has no health history: `./proxbox-cli start` then `./proxbox-cli configs --refresh` |
 | `update.sh` refuses to pull | commit local changes, or run `./update.sh --stash` |
-| a layer stays closed in `layers` | start its local service (`apt install tor`, `warp --setup`, dnstt-client, xray) or set `enabled: false` |
+| a layer stays closed in `layers` | start its local service (`apt install tor`, dnstt-client/slipstream, xray/v2ray) or set `enabled: false` |
 | install/run without internet | `./install.sh --offline` and `./proxbox-cli setup --offline`; needs `bin/mihomo`, `./venv`, `seeds/providers/` |
 | systemd service issues | `journalctl -u proxbox -e` |
+| dead servers hidden in the dashboard | intended default; tick **Show dead servers** or use `/api/servers?include_dead=1` |
+| discovery source fails | previous applied entries are kept; run `./proxbox-cli discover --status` or `--json` to inspect source errors |
 
 ## Step 9 — complete removal (if ever needed)
 
@@ -232,6 +258,7 @@ symlinks and the PATH block it added.
 ./install.sh --update | --refresh | --check-update | --shims-only          ← update
 ./update.sh [--check|--stash]                                              ← self-update
 ./proxbox-cli  setup|start|stop|restart|status|configs|list|switch|pick|update|upgrade|shims|test|run|sources|doctor|where
+./proxbox-cli  prune|discover|protocols|layers|selftest|web
 proxychains4 -f runtime/proxychains/<task>.conf <command>   ← final usage (any directory)
 px <task|port|index> <command>   |   sx <task|port|index> <command>
 ```

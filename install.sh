@@ -11,14 +11,15 @@
 #       (runtime/config.yaml + runtime/proxychains/<task>.conf)
 #    4. installs proxychains4 via apt if missing (system package)
 #    5. installs GLOBAL commands: proxychains4, px, sx, proxbox, proxbox-update,
-#       proxbox-web (Django dashboard)
+#       proxbox-web (Django dashboard with live protocols, prune + discovery)
 #       (into /usr/local/bin with sudo, else ~/.local/bin) and creates
 #       ~/proxbox + ~/proxybox compatibility symlinks. This is what makes
 #       `proxychains4 -f runtime/proxychains/task1-eu.conf ...` work from any
 #       directory on the server.
 #    6. if run as root/sudo: installs and starts the systemd unit
 #       (skip with --no-systemd)
-#    7. starts mihomo and runs a smoke test + doctor
+#    7. starts mihomo, runs a smoke test + doctor, and prints status,
+#       free discovery and monitoring tips
 #
 #  Usage:
 #      ./install.sh                 # full install (auto-start + systemd if root)
@@ -378,6 +379,9 @@ if [ "$NO_START" -eq 0 ]; then
   inf "smoke test — exit IPs per task:"
   "$ROOT/proxbox-cli" test || warn "smoke test incomplete — free nodes can be slow, try again in a minute"
   echo
+  inf "status summary:"
+  "$ROOT/proxbox-cli" status 2>/dev/null | head -n 10 || true
+  echo
   "$ROOT/proxbox-cli" doctor || true
 fi
 
@@ -412,15 +416,23 @@ cat <<SUMMARY
   Web dashboard (Django):
     ./proxbox-cli web                 # http://SERVER_IP:8009/
     ./web.sh                          # same (global: proxbox-web)
-    # all protocols + ms (fastest first), refresh-all / refresh-one button
-    # each config's ID is shown for ./px ID, ./sx ID and proxychains4
+    # all protocols + ms (fastest first), dead servers hidden by default
+    # opt-in "show dead servers" filter or ?include_dead=1 on /api/servers
+    # refresh-all / refresh-protocol / prune-dead / discover-free controls
+    # APIs: /api/servers, /api/refresh, /api/prune, /api/discovery, /healthz
+
+  Free discovery + prune:
+    ./proxbox-cli discover --status   # configured Shadowsocks/V2Ray sources
+    ./proxbox-cli discover --apply    # fetch free SS/V2Ray, probe <=650ms, save
+    ./proxbox-cli prune               # remove dead/timeout/>650ms nodes (auto too)
+    ./proxbox-cli status              # service, ports, auto-prune + discovery
+    curl --socks5-hostname 127.0.0.1:2081 https://api.ipify.org
 
   Free protocols + layers:
     ./proxbox-cli protocols          # ss/vmess/vless/trojan/hysteria2/tuic/
                                      # anytls/privoxy/burp/quic/pac/http/... + ms
     ./proxbox-cli protocols --test   # refresh health + ranking with ms
-    ./proxbox-cli layers             # Tor/WARP/DNS/V2Ray: port status + ms
-    ./proxbox-cli warp --setup       # free WARP profile (WireGuard)
+    ./proxbox-cli layers             # Tor/DNS/V2Ray: port status + ms
     ./proxbox-cli selftest           # full selftest of sources/protocols/layers/configs
     ./proxbox-cli configs            # all configs + current node + ms
     # Tor: sudo apt install tor  |  V2Ray/DNS: local SOCKS on the configured port

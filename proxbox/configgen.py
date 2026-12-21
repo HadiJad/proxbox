@@ -68,30 +68,13 @@ def _layer_proxy_name(layer_name: str) -> str:
 
 
 def build_layer_proxies(s: dict) -> list[dict]:
-    """Build the mihomo proxy entries for socks5 / WireGuard layers."""
+    """Build the mihomo proxy entries for enabled local SOCKS5 layers."""
     proxies: list[dict] = []
     for name, layer in (s.get("layers") or {}).items():
         if not layer.get("enabled"):
             continue
         kind = layer.get("kind", "socks5")
         if kind == "protocol":
-            continue
-        if kind == "auto":
-            from .warp import profile_proxy
-
-            kind = "wireguard" if profile_proxy(s, layer) else "socks5"
-
-        if kind == "wireguard":
-            from .warp import profile_proxy
-
-            proxy = profile_proxy(s, layer)
-            if not proxy:
-                raise SettingsError(
-                    f"layers.{name}: kind 'wireguard' needs a wgcf profile. "
-                    "Run: ./proxbox-cli warp --setup  (or set layers.warp.wg_profile)"
-                )
-            proxy["name"] = _layer_proxy_name(name)
-            proxies.append(proxy)
             continue
 
         proxy = {
@@ -199,6 +182,11 @@ def _build_group(task: dict, s: dict, static_names: list[str]) -> dict:
             if task.get("filter"):
                 g["filter"] = task["filter"]
             g["use"] = list(task.get("providers") or [])
+            # Never let an empty protocol provider silently fall through to
+            # built-in DIRECT: reject explicitly so empty providers (for
+            # example proto-tuic when no live TUIC node exists) are visible
+            # as unavailable instead of masquerading as a working proxy.
+            g["empty-fallback"] = "REJECT"
         else:
             g["proxies"] = [_layer_proxy_name(task["layer"]), "DIRECT"]
         return g
@@ -207,6 +195,7 @@ def _build_group(task: dict, s: dict, static_names: list[str]) -> dict:
         g["filter"] = task["filter"]
     if task.get("providers"):
         g["use"] = list(task["providers"])
+        g["empty-fallback"] = "REJECT"
     # User-owned static proxies are selectable in direct (non-chained) tasks.
     # Never add them to protocol/layer groups: those are named after their
     # provider (proto-vmess, ...) and mihomo rejects a group that both has
@@ -229,7 +218,7 @@ def build_mihomo_config(s: dict) -> dict:
     static_names = [p["name"] for p in static]
 
     groups = [_build_group(task, s, static_names) for task in s["tasks"]]
-    proxies = static + layer_proxies
+    proxies = list(static) + list(layer_proxies)
     listeners = []
     for task in s["tasks"]:
         listeners.append(

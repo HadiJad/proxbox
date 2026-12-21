@@ -3,8 +3,8 @@
 A free subscription nowadays is a mix of Shadowsocks, VMess, VLESS
 (including XTLS-Reality), Trojan, Hysteria2, TUIC, AnyTLS and Clash YAML.
 This module downloads every configured source with Python (which survives
-Cloudflare where mihomo's Go TLS client sometimes does not), sanitises the
-nodes, and writes:
+strict CDN checks where mihomo's Go TLS client sometimes does not), sanitises
+the nodes, and writes:
 
 * ``runtime/providers/<source>.yaml``      one provider per source
 * ``runtime/providers/proto-<protocol>.yaml`` aggregated per protocol
@@ -49,7 +49,7 @@ PROTO_ORDER = tuple(FETCH_PROTOCOLS)
 # --------------------------------------------------------------- networking
 
 def fetch_text(url: str, user_agent: str, timeout: int = 30) -> str:
-    """GET a URL with a browser-like UA (Cloudflare requires it)."""
+    """GET a URL with a browser-like UA (some free CDNs require it)."""
     req = urllib.request.Request(
         url, headers={"User-Agent": user_agent, "Accept": "*/*"}
     )
@@ -231,6 +231,12 @@ def rebuild_protocol_providers(s: dict) -> dict[str, int]:
             ptype = str(proxy.get("type") or "").lower()
             label = protocol_of(proxy)
             labels = {ptype, label}
+            if ptype in ("vless", "vmess") or is_reality(proxy):
+                labels.add("v2ray")
+            if ptype in ("socks5", "socks4") or label in ("socks", "socks5"):
+                labels.add("socks")
+            if ptype in ("socks5", "socks4"):
+                labels.add("socks5")
             if is_reality(proxy):
                 labels.add("reality")
             if is_quic(proxy):

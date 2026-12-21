@@ -9,7 +9,9 @@ subscription, plus ready-made **proxychains4** configs — one per task.
 >
 > **New in 1.1:** global `proxychains4`/`px`/`sx`/`proxbox` commands (run from
 > any directory, including `~/proxybox/proxychains4`), latency in **ms** in
-> every config view, and a self-updater (`./update.sh`).
+> every config view, a self-updater (`./update.sh`), free Shadowsocks / V2Ray
+> discovery, automatic dead/`>650ms` pruning, and a dashboard that hides dead
+> servers by default.
 
 ---
 
@@ -109,7 +111,7 @@ seed files.
 ./proxbox-cli configs       # every config file + node + latency (ms)
 ./proxbox-cli protocols     # ss/vmess/vless/trojan/hysteria2/anytls/privoxy/burp/quic/pac/... + ms
 ./proxbox-cli web           # Django dashboard: every protocol + ms on http://SERVER_IP:8009/
-./proxbox-cli layers        # Tor/WARP/DNS tunnel/V2Ray status (optional)
+./proxbox-cli layers        # Tor / DNS tunnel / V2Ray status (optional)
 ./proxbox-cli selftest      # one-shot test of sources/protocols/layers/configs
 ./proxbox-cli list          # groups + selected node + latency (ms)
 ./proxbox-cli test          # exit IP + round-trip time (ms) per port
@@ -202,11 +204,14 @@ proxbox/
 | `./proxbox-cli update --offline` | reload cached/seed providers without downloading |
 | `./proxbox-cli protocols` | per-protocol node counts + fastest measured latency (ms) |
 | `./proxbox-cli protocols --test` | re-run health checks, then show the fastest per protocol |
-| `./proxbox-cli web` | Django dashboard on port 8009: every protocol/server + ms (lowest first), refresh-all/refresh-protocol buttons |
+| `./proxbox-cli web` | Django dashboard on port 8009: every live protocol/server + ms (lowest first), dead servers hidden by default, refresh/prune/discover controls |
 | `./web.sh` | same dashboard (global command after install: `proxbox-web`) |
-| `./proxbox-cli layers` | Tor / WARP / DNS tunnel / V2Ray: endpoint, open port, ms |
-| `./proxbox-cli layers --start tor` | run `layers.tor.start_command` (or warp-plus for WARP) |
-| `./proxbox-cli warp --setup` | register a free Cloudflare WARP account (wgcf profile) |
+| `./proxbox-cli layers` | Tor / DNS tunnel / V2Ray: endpoint, open port, ms |
+| `./proxbox-cli layers --start tor` | run `layers.tor.start_command` |
+| `./proxbox-cli prune` | remove confirmed dead/timed-out/`>650ms` servers from provider caches (`--dry-run`, `--json`) |
+| `./proxbox-cli discover --status` | configured free Shadowsocks / V2Ray discovery sources and applied counts |
+| `./proxbox-cli discover --apply` | fetch/probe free Shadowsocks / V2Ray sources (`<=650ms`), save the fastest results, rebuild configs |
+| `./proxbox-cli discover --kind shadowsocks` | limit discovery to `shadowsocks` or `v2ray` (aliases: `ss`, `vless`, `vmess`, `all`) |
 | `./proxbox-cli selftest` | sources + protocols + layers + exit IP/ms of every config |
 | `./proxbox-cli seed --export --limit 80` | copy the current provider cache into `seeds/providers/` |
 | `./proxbox-cli seed --restore` | copy `seeds/providers/` back into `runtime/providers/` |
@@ -229,7 +234,7 @@ proxbox/
 |---|---|
 | `url` | subscription URL. Default is Shadowmere's b64sub. Any clash-compatible / base64 subscription works |
 | `mirror_url` | fallback mirror, tried by `doctor` / `list-sources` when the main URL fails |
-| `user_agent` | ⚠️ critical: Shadowmere sits behind Cloudflare — a browser-like UA is required or you get 403 |
+| `user_agent` | browser-like User-Agent sent to free subscription endpoints (some return 403 without it) |
 | `interval_seconds` | how often the subscription is refreshed (default 1800 = every 30 min) |
 | `exclude_filter` | regex of node names to drop (default drops Iran nodes; set to "" to keep all) |
 | `protocols` | link types to keep from this source (default: all of ss/vmess/vless/trojan/hysteria2/tuic/anytls/socks5/http/privoxy/burp/quic/pac) |
@@ -240,7 +245,7 @@ proxbox/
 
 ### `subscriptions` — several free sources at once
 Each entry becomes its own mihomo file-provider **and** feeds the per-protocol
-providers. The default `settings.yaml` ships seventeen free sources.
+providers. The default `settings.yaml` ships twenty-six free sources, including additional Shadowsocks and V2Ray pools.
 
 | Field | Meaning |
 |---|---|
@@ -277,23 +282,26 @@ ports are 1101-1114 (mixed) and 2101-2114 (SOCKS5).
 | `secret` | reserved for deployment behind a TLS reverse proxy |
 
 Run `./proxbox-cli web` or `./web.sh` → `http://SERVER_IP:8009/`.
-The buttons refresh all sources (or a single protocol) in the background; the
-ID column is the same ID used by `./px ID` / `./sx ID`.
+The dashboard hides dead servers by default; tick **Show dead servers** (or
+pass `?include_dead=1` to `/api/servers`) to include them. The buttons refresh
+all sources (or one protocol), prune dead/`>650ms` nodes and discover free
+Shadowsocks / V2Ray servers in the background; the ID column is the same ID
+used by `./px ID` / `./sx ID`.
 
 ### `layers` and `chain_layers` — optional external transports
 | Field | Meaning |
 |---|---|
 | `layers.<name>.enabled` | `true`, `false`, or `auto` (auto = enable when its local port is open) |
-| `layers.<name>.kind` | `socks5`, `wireguard`, `auto`, or `protocol` |
-| `layers.<name>.server` / `port` | local SOCKS endpoint (Tor 9050, WARP 40000, DNS 7300, V2Ray 10808 by default) |
+| `layers.<name>.kind` | `socks5`, `auto`, or `protocol` |
+| `layers.<name>.server` / `port` | local SOCKS endpoint (Tor 9050, DNS 7300, V2Ray 10808 by default) |
 | `layers.<name>.listen_port` / `socks_port` | standalone mixed/SOCKS ports for that layer (1151-1154 / 2151-2154) |
 | `layers.<name>.port_offset` | combined configs use `task.port + port_offset` (100/200/300/400) |
 | `layers.<name>.start_command` | optional command run by `layers --start <name>` |
 | `chain_layers` | e.g. `[tor]` = every task also gets a `-via-tor` config on its own port |
 
 Combine a layer with a single task instead via `chain: [tor]` on that task.
-Layers are free but need their local service (Tor package, warp-plus or a
-wgcf WireGuard profile, dnstt-client, or a local xray/v2ray SOCKS inbound).
+Layers are free but need their local service (Tor package, dnstt-client /
+slipstream, or a local xray/v2ray SOCKS inbound).
 
 ### `general`
 | Field | Meaning |
@@ -313,10 +321,26 @@ wgcf WireGuard profile, dnstt-client, or a local xray/v2ray SOCKS inbound).
 | `lazy` | `false` = re-test `url-test` groups every interval, not only on use |
 | `stale_after_seconds` | age after which a node without fresh latency is re-tested |
 | `top_n` | how many servers `runtime/fastest.txt` / `fastest.yaml` keep |
-| `max_delay_ms` | ignore servers slower than this (0 = no limit) |
+| `max_delay_ms` | ignore servers slower than this; values above 650 are clamped to **650ms** |
 | `replace_slower` | replace a live but much slower node in select groups |
 | `slower_margin_ms` | minimum improvement (ms) before replacing a live node |
 | `watchdog_minutes` | cron interval for dead/slow replacement (default 2) |
+
+### `prune` and `discovery` — automatic cleanup and free-server discovery
+| Field | Meaning |
+|---|---|
+| `prune.enabled` | remove confirmed dead/timeout/`>650ms` nodes (default `true`) |
+| `prune.after_refresh` / `after_run` / `after_test` | run pruning automatically after refresh, command exit, or health test |
+| `prune.min_failures` | confirmed timeout history entries required before deleting a node |
+| `prune.max_remove_percent` | optional per-source safety cap (`0` = no cap) |
+| `prune.max_delay_ms` | remove measured nodes slower than this (hard ceiling 650ms; lower allowed) |
+| `discovery.enabled` | enable free discovery (default `true`) |
+| `discovery.max_ms` | maximum accepted TCP latency (default/cap **650ms**, lower allowed) |
+| `discovery.limit` | maximum accepted servers per family (default 12) |
+| `discovery.timeout` / `workers` | TCP probe timeout in seconds and concurrent probe count |
+| `discovery.shadowsocks_sources` | public subscription URLs or individual `ss://` share links |
+| `discovery.v2ray_sources` | public subscription URLs or individual `vless://` / `vmess://` share links |
+| `discovered.shadowsocks` / `discovered.v2ray` | managed block written by `discover --apply`; merged into `static_proxies` at load time |
 
 ### `tasks` — the heart of customization
 Each task creates three things: a local port, a proxy group, and a proxychains config.
@@ -601,8 +625,9 @@ sing-box would need an external converter script for that.
 
 **Can I have several subscriptions?** Yes — list them under `subscriptions:`
 in `settings.yaml` (each becomes its own provider and also feeds the
-per-protocol files). The shipped file already uses seventeen free sources; add or
-remove entries and run `./proxbox-cli setup`. No code changes are needed.
+per-protocol files). The shipped file uses twenty-six free sources, including
+additional Shadowsocks and V2Ray pools; add or remove entries and run
+`./proxbox-cli setup`. No code changes are needed.
 
 **Resource usage?** Roughly 30–120 MB RAM for mihomo with a few hundred nodes
 plus health checks; fine on any small VPS. Per-protocol caps
@@ -610,13 +635,16 @@ plus health checks; fine on any small VPS. Per-protocol caps
 
 ## 16) Free protocols, layers, and fully offline operation
 
-This release adds four optional transport layers and eight protocol providers.
-Everything is free; no account or paid server is required.
+Everything is free; no account or paid server is required. Optional transport
+layers (Tor, DNS tunnel, V2Ray) and per-protocol providers are generated
+automatically from the free sources.
 
 **Protocol providers and standalone configs**
 
-Every source is parsed into `ss`, `vmess`, `vless`, `trojan`, `hysteria2`,
-`tuic` and `anytls`, then aggregated into `runtime/providers/proto-<name>.yaml`.
+Every source is parsed into `ss`, `vmess`, `vless`, `v2ray`, `trojan`,
+`hysteria2`, `tuic`, `anytls`, `socks5`, `socks`, `mixed`, `http`, `privoxy`,
+`burp`, `quic` and `pac` families, then aggregated into
+`runtime/providers/proto-<name>.yaml`.
 VLESS nodes carrying XTLS-Reality parameters are also copied into
 `proto-reality.yaml` — a DPI-resistant protocol that works well on many
 networks. Each protocol has a standalone config with its own port:
@@ -631,6 +659,8 @@ networks. Each protocol has a standalone config with its own port:
 | `proto-ss` | 1106 | 2106 | Shadowsocks |
 | `proto-anytls` | 1107 | 2107 | AnyTLS |
 | `proto-tuic` | 1108 | 2108 | TUIC |
+| `proto-socks5` / `proto-socks` / `proto-mixed` | 1114 / 1116 / 1117 | 2114 / 2116 / 2117 | SOCKS5 / SOCKS / mixed pools |
+| `proto-v2ray` | 1115 | 2115 | V2Ray family (VLESS + VMess) |
 
 ```bash
 ./proxbox-cli protocols          # node count + fastest measured node (ms)
@@ -643,22 +673,19 @@ networks. Each protocol has a standalone config with its own port:
 | Layer | Default endpoint | Free requirement |
 |---|---|---|
 | `tor` | `127.0.0.1:9050` | `sudo apt install tor` |
-| `warp` | `127.0.0.1:40000` | `./proxbox-cli warp --setup` (wgcf WireGuard) or `bin/warp-plus` |
 | `dnstunnel` | `127.0.0.1:7300` | `dnstt-client` / `slipstream` SOCKS bridge |
 | `v2ray` | `127.0.0.1:10808` | local `xray`/`v2ray` SOCKS inbound |
 
 Each layer can be used **standalone** (`layer-tor` on port 1151/2151, etc.)
 and **combined with every config**: with the default
-`chain_layers: [tor, warp, dnstunnel, v2ray]`, a layer is attached to all
-tasks as soon as its local service is up, producing configs such as
-`task1-eu-via-tor`, `proto-reality-via-warp`, each with its own mixed/SOCKS
-ports and its own latency in `configs`.
+`chain_layers: [tor, dnstunnel, v2ray]`, a layer is attached to all tasks as
+soon as its local service is up, producing configs such as
+`task1-eu-via-tor` and `proto-reality-via-v2ray`, each with its own
+mixed/SOCKS ports and its own latency in `configs`.
 
 ```bash
 ./proxbox-cli layers                 # endpoint, open/closed, ms, chained count
 ./proxbox-cli layers --start tor     # run layers.tor.start_command
-./proxbox-cli warp --setup           # free WARP account + WireGuard profile
-./proxbox-cli warp --test            # measure the WARP layer
 ./proxbox-cli selftest               # sources + protocols + layers + exit IPs
 ```
 
@@ -683,3 +710,70 @@ An offline machine needs `bin/mihomo`, `./venv` (python + PyYAML) and your own
 Everything else is generated locally by `setup --offline`. Free nodes expire,
 so treat seeds as a starting cache and refresh them whenever the machine is
 online.
+
+## 17) Free discovery, automatic pruning, and dashboard dead-server filter
+
+### Free Shadowsocks / V2Ray discovery
+
+`discovery:` in `settings.yaml` lists public subscription URLs (or individual
+share links) under `shadowsocks_sources` and `v2ray_sources`. Discovery fetches
+them, parses Shadowsocks and V2Ray-family (`vless`/`vmess`) nodes, TCP-probes
+each candidate, keeps reachable servers at or below `max_ms` (default and hard
+cap **650ms**), and retains the fastest `limit` entries per family.
+
+```bash
+./proxbox-cli discover --status             # configured sources + applied counts
+./proxbox-cli discover --apply              # probe and save accepted servers
+./proxbox-cli discover --dry-run            # probe only (do not modify settings)
+./proxbox-cli discover --kind v2ray --apply # only one family (ss/vless/vmess aliases)
+./proxbox-cli discover --apply --json       # machine-readable result
+```
+
+With `--apply`, accepted full mihomo proxy dictionaries are written into the
+managed `discovered:` block (`discovered.shadowsocks`, `discovered.v2ray`)
+without touching comments elsewhere in `settings.yaml`. `load_settings` merges
+them into `static_proxies`, strips discovery metadata (`latency_ms`, `source`,
+`free`, ...), and deduplicates endpoints. A source that fails to download keeps
+its previously applied entries; a partial run (for example only `v2ray`) keeps
+the other section intact. Configs are regenerated and mihomo reloads when it is
+running.
+
+From the Django dashboard (`./proxbox-cli web`), the discovery panel shows the
+configured source counts, applied counts, limits and the last run result, with
+**Discover & apply** and **Probe only** buttons backed by
+`POST /api/discovery`. Status is available from `GET /api/discovery/status` and
+the `/api/servers` payload.
+
+### Automatic dead / `>650ms` pruning
+
+The hard latency policy is **650ms**: dead nodes and servers slower than 650ms
+are never considered usable. `prune:` controls automatic cleanup after source
+refresh, command runs, and health tests (`min_failures`, optional
+`max_remove_percent`, and `max_delay_ms` clamped to 650ms). Untested nodes are
+kept. Pruning rewrites source provider caches, rebuilds protocol providers,
+`runtime/fastest.*`, mihomo configs and reloads mihomo automatically.
+
+```bash
+./proxbox-cli prune                 # remove dead/timed-out/>650ms nodes now
+./proxbox-cli prune --dry-run       # preview only
+./proxbox-cli prune --healthcheck   # run a fresh health test first
+./proxbox-cli maintain              # repair fastest-node policy in select groups
+```
+
+The dashboard exposes `GET /api/prune` and `POST /api/prune`
+(`{"dry_run": true}` or `{"healthcheck": true}`) with live status.
+
+### Dashboard dead-server filter
+
+`GET /api/servers` hides rows whose status is `dead` by default; alive and
+unknown/untested servers remain visible. Pass `include_dead=1` (or
+`show_dead=true`) to include dead servers. The response reports
+`total_servers`, `all_servers`, `hidden_dead` and `include_dead`, and each
+protocol card summary still carries node/alive counts. In the web UI use the
+**Show dead servers** checkbox to toggle the API query.
+
+### Tests
+
+```bash
+venv/bin/python -m unittest discover -s tests -v
+```

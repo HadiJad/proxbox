@@ -14,7 +14,7 @@
 #      pxconfigs    → every config + current node + latency (ms)
 #      pxfastest    → fastest servers, lowest ms first
 #      pxprotocols  → per-protocol node count + fastest ms
-#      pxlayers     → Tor/WARP/DNS/V2Ray layer status
+#      pxlayers     → Tor/DNS/V2Ray layer status
 #      pxselftest   → full end-to-end self test
 #      pxupdate     → update ProxBox itself (same as ./update.sh)
 #  and puts ./bin/aliases and the project root on PATH.

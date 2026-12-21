@@ -19,8 +19,9 @@
 5. اگر با sudo اجرا کرده بودید: سرویس systemd نصب و فعال شد (اجرای خودکار پس از ریبوت).
 6. دستورهای جهانی (`proxychains4`، `px`، `sx`، `proxbox` و ...) و سیم‌لینک‌های
    سازگاری `~/proxbox` و `~/proxybox` نصب شدند، پس از **هر پوشه‌ای** کار می‌کنند.
-7. mihomo اجرا شد، همه‌ی منابع رایگان settings.yaml (پیش‌فرض ۱۷ منبع) دانلود شد،
-   providerهای هر پروتکل ساخته شد و تست اولیه گرفته شد.
+7. mihomo اجرا شد، همه‌ی منابع رایگان settings.yaml (پیش‌فرض ۲۶ منبع، شامل
+   منابع اضافه‌ی Shadowsocks/V2Ray) دانلود شد، providerهای هر پروتکل ساخته شد،
+   حذف خودکار نودهای مرده/`>650ms` اجرا شد و تست اولیه گرفته شد.
 
 اگر هنوز نصب نکرده‌اید: `./install.sh` (یا `sudo ./install.sh`).
 
@@ -107,7 +108,9 @@ git -c http.proxy=socks5://127.0.0.1:1081 clone ...
 
 ## گام ۳ب — پروتکل‌ها و لایه‌های رایگان
 
-هشت کانفیگ پروتکلی خودکار ساخته می‌شوند:
+کانفیگ‌های پروتکلی برای `ss`، `vmess`، `vless`، `v2ray`، `trojan`، `hysteria2`،
+`tuic`، `anytls`، `socks5`، `socks`، `mixed`، `http`، `privoxy`، `burp`، `quic`،
+`pac` و زیرمجموعه‌ی `reality` به‌طور خودکار ساخته می‌شوند:
 
 ```bash
 ./proxbox-cli protocols          # تعداد نود + سریع‌ترین نود/ms هر پروتکل
@@ -115,20 +118,38 @@ git -c http.proxy=socks5://127.0.0.1:1081 clone ...
 curl -x http://127.0.0.1:1101 https://api.ipify.org   # Reality (مقاوم به DPI)
 ```
 
-چهار لایه‌ی اختیاری Tor، WARP، تونل DNS و inbound SOCKS محلی V2Ray/Xray هم
-هم مستقل و هم ترکیبی با همه‌ی تسک‌ها کار می‌کنند:
+سه لایه‌ی اختیاری Tor، تونل DNS و inbound SOCKS محلی V2Ray/Xray هم مستقل و هم
+ترکیبی با همه‌ی تسک‌ها کار می‌کنند:
 
 ```bash
 ./proxbox-cli layers                 # نقطه‌ی اتصال، باز/بسته، ms، تعداد کانفیگ ترکیبی
 ./proxbox-cli layers --start tor     # اگر start_command تنظیم کرده باشید
-./proxbox-cli warp --setup           # پروفایل رایگان WARP WireGuard (wgcf)
 ./proxbox-cli selftest               # منابع + پروتکل‌ها + لایه‌ها + IP خروجی
 ```
 
 با `layers.tor.enabled: auto` (پیش‌فرض) و Tor روشن روی `:9050`، دستور `setup`
 کانفیگ‌های `task1-eu-via-tor`، `proto-reality-via-tor` و ... را هر کدام با پورت
 و ms مستقل می‌سازد. لایه‌های نصب‌نشده با خیال راحت نادیده گرفته می‌شوند.
-جدول پورت‌ها و روش راه‌اندازی WARP/DNS/V2Ray در بخش ۱۶ فایل README است.
+جدول پورت‌ها و روش راه‌اندازی لایه‌ها در بخش ۱۶ فایل README است.
+
+### گام ۳ج — کشف رایگان، حذف خودکار و فیلتر پنل
+
+سرورهای رایگان Shadowsocks / V2Ray را از منابع عمومی تنظیم‌شده کشف کنید یا
+نودهای مرده/`>650ms` را دستی حذف کنید:
+
+```bash
+./proxbox-cli discover --status      # منابع تنظیم‌شده و تعداد ذخیره‌شده
+./proxbox-cli discover --apply       # دریافت/تست سرورهای <=650ms و ذخیره
+./proxbox-cli discover --dry-run     # فقط تست، بدون تغییر settings
+./proxbox-cli prune --dry-run        # پیش‌نمایش حذف مرده/تایم‌اوت/>650ms
+./proxbox-cli prune                  # پاک‌سازی فوری کش providerها
+```
+
+نتیجه‌ی کشف در بلوک مدیریت‌شده‌ی `discovered:` فایل `settings.yaml` ذخیره
+می‌شود، هنگام بارگذاری با `static_proxies` ادغام می‌شود و با بازسازی کانفیگ‌ها
+بارگذاری می‌گردد. پنل Django (`./proxbox-cli web`) دکمه‌های کشف/حذف دارد و
+سرورهای مرده را به‌صورت پیش‌فرض پنهان می‌کند؛ برای دیدن آن‌ها تیک **Show dead
+servers** را بزنید یا `/api/servers?include_dead=1` را صدا بزنید.
 
 ## گام ۴ — انتخاب دستی نود (گروه select)
 
@@ -149,9 +170,12 @@ curl -x http://127.0.0.1:1101 https://api.ipify.org   # Reality (مقاوم به
 | تست دوباره و نمایش ۲۵ سرور برتر | `./proxbox-cli fastest -n 25 --refresh` |
 | اتصال سریع‌ترین سرور به یک task | `./proxbox-cli fastest --pick task2-fastest --index 1` |
 | جایگزینی فوری سرورهای مرده/کند | `./proxbox-cli maintain` |
+| حذف نودهای مرده/تایم‌اوت/>650ms | `./proxbox-cli prune` (خودکار بعد از رفرش/اجرا/تست) |
+| کشف رایگان Shadowsocks/V2Ray | `./proxbox-cli discover --apply` |
+| وضعیت منابع کشف | `./proxbox-cli discover --status` |
 | دیدن همه‌ی کانفیگ‌ها + نود + ms | `./proxbox-cli configs` |
 | تعداد نود و سریع‌ترین ms هر پروتکل | `./proxbox-cli protocols` |
-| وضعیت لایه‌ها (Tor/WARP/DNS/V2Ray) | `./proxbox-cli layers` |
+| وضعیت لایه‌ها (Tor/تونل DNS/V2Ray) | `./proxbox-cli layers` |
 | تست کامل سرتاسری | `./proxbox-cli selftest --quick` |
 | اجرا بدون اینترنت | `./proxbox-cli setup --offline` |
 | ذخیره‌ی کش آفلاین | `./proxbox-cli seed --export --limit 80` |
@@ -219,9 +243,11 @@ static_proxies:
 | `proxychains4` هنوز همان باینری apt است | `hash -r` بزنید یا شل جدید باز کنید؛ `command -v proxychains4` باید `/usr/local/bin` یا `~/.local/bin` را نشان دهد |
 | `ms n/a` در `configs` | mihomo خاموش است یا نود history سلامت ندارد: `./proxbox-cli start` و بعد `./proxbox-cli configs --refresh` |
 | `update.sh` از pull امتناع می‌کند | تغییرات محلی را commit کنید یا `./update.sh --stash` بزنید |
-| لایه‌ای در `layers` باز نیست | سرویس محلی‌اش را بالا بیاورید (`apt install tor`، `warp --setup`، dnstt-client، xray) یا `enabled: false` بگذارید |
+| لایه‌ای در `layers` باز نیست | سرویس محلی‌اش را بالا بیاورید (`apt install tor`، dnstt-client/slipstream، xray/v2ray) یا `enabled: false` بگذارید |
 | نصب/اجرا بدون اینترنت | `./install.sh --offline` و `./proxbox-cli setup --offline`؛ به `bin/mihomo`، `./venv` و `seeds/providers/` نیاز دارد |
 | سرویس systemd مشکل دارد | `journalctl -u proxbox -e` |
+| سرورهای مرده در پنل دیده نمی‌شوند | رفتار پیش‌فرض است؛ تیک **Show dead servers** را بزنید یا `/api/servers?include_dead=1` را صدا بزنید |
+| یک منبع کشف خطا می‌دهد | ورودی‌های قبلی حفظ می‌شوند؛ با `./proxbox-cli discover --status` یا `--json` خطای منابع را ببینید |
 
 ## گام ۹ — حذف کامل (اگر لازم شد)
 
@@ -243,6 +269,7 @@ static_proxies:
 ./install.sh --update | --refresh | --check-update | --shims-only          ← بروزرسانی
 ./update.sh [--check|--stash]                                              ← بروزرسانی خودکار
 ./proxbox-cli  setup|start|stop|restart|status|configs|list|switch|pick|update|upgrade|shims|test|run|sources|doctor|where
+./proxbox-cli  prune|discover|protocols|layers|selftest|web
 proxychains4 -f runtime/proxychains/<task>.conf <command>   ← استفاده‌ی نهایی (هر پوشه‌ای)
 ./px  <task|port|index>  <command>      ← proxychains4 (۱۵ task، پورت 1081-1095)
 ./sx  <task|port|index>  <command>      ← SOCKS5      (پورت 2081-2095)

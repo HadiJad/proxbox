@@ -17,10 +17,13 @@ Commands:
     test             show exit IP for every task port (plus direct IP)
     run TASK -- CMD  execute a command through proxychains4 for a task
     list-sources     preview what the subscription currently contains
-    protocols        show per-protocol node counts + fastest ms
+    protocols        show per-protocol node counts + fastest ms (v2ray/socks/mixed included)
+    prune            remove confirmed dead/timed-out servers from provider caches
+    discover         find free low-ms Shadowsocks/V2Ray servers from public sources
     web              run the Django dashboard (all protocols + ms, port 8009)
     doctor           full health/environment check
     where            print important project paths
+    help             show full help or help for one command (e.g. `help status`)
 """
 import argparse
 import json
@@ -47,6 +50,7 @@ from .paths import (
     MIHOMO_BIN,
     MIHOMO_LOG,
     MIHOMO_PID,
+    PROVIDERS_DIR,
     PROXYCHAINS_DIR,
     PROJECT_ROOT,
     RUNTIME_DIR,
@@ -231,6 +235,47 @@ def _latency_sort_key(row: dict) -> tuple:
     return (2, 0)
 
 
+def _print_prune_discovery_status(s: dict) -> None:
+    pr = s.get("prune") or {}
+    states = (
+        f"after_refresh={'on' if pr.get('after_refresh', True) else 'off'}, "
+        f"after_run={'on' if pr.get('after_run', True) else 'off'}, "
+        f"after_test={'on' if pr.get('after_test', True) else 'off'}"
+    )
+    print(
+        f"{BOLD}Auto-prune (dead/timeout/>650ms){END}: "
+        f"{'enabled' if pr.get('enabled', True) else 'disabled'} "
+        f"({states}, min_failures={pr.get('min_failures', 1)}, "
+        f"max_delay_ms={pr.get('max_delay_ms', 650)}ms) "
+        "— remove now: ./proxbox-cli prune --dry-run"
+    )
+    try:
+        from . import discovery
+
+        st = discovery.status(s)
+        ss = st.get("shadowsocks") or {}
+        v2 = st.get("v2ray") or {}
+        print(
+            f"{BOLD}Free discovery{END}: "
+            f"{'enabled' if st.get('enabled') else 'disabled'} "
+            f"(max_ms={st.get('max_ms')}, limit={st.get('limit')}) — "
+            f"shadowsocks sources={ss.get('configured_sources', 0)} "
+            f"applied={ss.get('applied', 0)}, "
+            f"v2ray sources={v2.get('configured_sources', 0)} "
+            f"applied={v2.get('applied', 0)}"
+        )
+    except Exception as exc:  # noqa: BLE001
+        warn(f"discovery status unavailable: {exc}")
+    info(
+        "free v2ray/socks/mixed protocols: "
+        + ", ".join(
+            p
+            for p in ("v2ray", "socks", "mixed")
+            if p in set((s.get("protocols") or {}).get("enabled") or [])
+        )
+    )
+
+
 def cmd_status(args) -> None:
     s = load_settings(getattr(args, "settings", None))
     mode = service_mode()
@@ -244,6 +289,7 @@ def cmd_status(args) -> None:
         print(f"  systemd : {st.stdout.strip()}")
     else:
         print(f"  process : {'running (pid ' + MIHOMO_PID.read_text().strip() + ')' if pid_alive() else 'stopped'}")
+    _print_prune_discovery_status(s)
     if not snap.get("ok"):
         warn(f"controller unavailable ({snap.get('error')}) — latency shows ms n/a")
     info("id = config index (use with px/sx) — sorted by latency (ms), fastest first")
@@ -405,6 +451,9 @@ def cmd_fastest(args) -> None:
         fastest_policy.write_fastest(all_nodes, s, limit=s["fastest"]["top_n"])
     except Exception as e:  # noqa: BLE001
         warn(f"could not write fastest artifacts: {e}")
+
+    if getattr(args, "refresh", False):
+        _maybe_prune(s, "test", c, quiet=True)
 
     task = None
     nodes = all_nodes
@@ -603,6 +652,213 @@ def cmd_maintain(args) -> None:
     info(f"ranking: {stats.get('artifacts', {}).get('txt', FASTEST_TXT)}")
 
 
+def _maybe_prune(
+    s: dict,
+    trigger: str,
+    c: Controller | None = None,
+    *,
+    quiet: bool = True,
+    healthcheck: bool = False,
+) -> dict | None:
+    """Run automatic dead-node pruning; never break the calling command."""
+    try:
+        from .prune import run_prune
+
+        stats = run_prune(
+            s,
+            c,
+            trigger=trigger,
+            healthcheck=healthcheck,
+            timeout=15,
+        )
+        if not quiet:
+            from .prune import summary_text
+
+            info(summary_text(stats))
+        return stats
+    except Exception as exc:  # noqa: BLE001
+        if not quiet:
+            warn(f"auto-prune skipped: {exc}")
+        return None
+
+
+def cmd_prune(args) -> None:
+    """Remove confirmed dead/timed-out nodes and refresh runtime artifacts."""
+    s = load_settings(getattr(args, "settings", None))
+    c = None
+    try:
+        c = controller(s)
+    except Exception:  # noqa: BLE001
+        c = None
+    from .prune import run_prune, summary_text
+
+    stats = run_prune(
+        s,
+        c,
+        settings_path=getattr(args, "settings", None),
+        trigger="manual",
+        dry_run=bool(getattr(args, "dry_run", False)),
+        healthcheck=bool(getattr(args, "healthcheck", False)),
+        reload=not bool(getattr(args, "no_reload", False)),
+        write_artifacts=not bool(getattr(args, "no_artifacts", False)),
+        timeout=getattr(args, "timeout", None),
+        respect_enabled=False,
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(stats, ensure_ascii=False, indent=2))
+        return
+    if stats.get("skipped"):
+        info(summary_text(stats))
+        return
+    if not stats.get("ok"):
+        fail(summary_text(stats))
+        sys.exit(1)
+    if stats.get("dry_run"):
+        info(summary_text(stats))
+    elif stats.get("removed"):
+        ok(summary_text(stats))
+    else:
+        info(summary_text(stats))
+    for item in stats.get("sources") or []:
+        if item.get("removed"):
+            info(
+                f"  {item['name']}: {item['before']} → {item['after']} "
+                f"(-{item['removed']}{', capped' if item.get('capped') else ''})"
+            )
+    for err in stats.get("errors") or []:
+        warn(str(err))
+    if getattr(args, "healthcheck", False):
+        info(
+            f"health-checked {len(stats.get('healthcheck', {}).get('providers') or [])} "
+            "provider(s)"
+        )
+    info("dead/timed-out/>650ms nodes are pruned automatically after refresh/run/test:")
+    info("  settings.yaml: prune.enabled / after_refresh / after_run / after_test / max_delay_ms")
+
+
+def cmd_discover(args) -> None:
+    """Find free low-ms Shadowsocks / V2Ray servers from public sources."""
+    s = load_settings(getattr(args, "settings", None))
+    from . import discovery
+
+    if getattr(args, "status", False):
+        data = discovery.status(s)
+        if getattr(args, "json", False):
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        else:
+            _print_discovery_status(data)
+        return
+
+    kinds = getattr(args, "kind", None) or None
+    if kinds:
+        flat = set()
+        for item in kinds:
+            for part in str(item).split(","):
+                token = part.strip().lower()
+                if token in ("all", ""):
+                    flat.update({"shadowsocks", "v2ray"})
+                elif token in ("shadowsocks", "ss"):
+                    flat.add("shadowsocks")
+                elif token in ("v2ray", "vless", "vmess"):
+                    flat.add("v2ray")
+                else:
+                    fail(
+                        f"unknown discovery kind '{token}' "
+                        "(shadowsocks, v2ray, all)"
+                    )
+                    sys.exit(2)
+        kinds = sorted(flat)
+    result = discovery.run_discovery(
+        s,
+        max_ms=getattr(args, "max_ms", None),
+        limit=getattr(args, "limit", None),
+        timeout=getattr(args, "timeout", None),
+        workers=getattr(args, "workers", None),
+        kinds=kinds,
+    )
+    if getattr(args, "apply", False) and not getattr(args, "dry_run", False):
+        try:
+            applied = discovery.apply_discovery(result, getattr(args, "settings", None))
+            result["applied"] = applied
+            # Regenerate runtime configs so newly discovered proxies load.
+            try:
+                generate_configs(getattr(args, "settings", None))
+            except Exception as exc:  # noqa: BLE001
+                result["config_error"] = str(exc)
+            try:
+                controller(load_settings(getattr(args, "settings", None))).reload_config(
+                    str(CONFIG_FILE)
+                )
+            except Exception:  # noqa: BLE001 — mihomo may not be running
+                pass
+        except Exception as exc:  # noqa: BLE001
+            result["apply_error"] = str(exc)
+    if getattr(args, "json", False):
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return
+    _print_discovery_result(result)
+
+
+def _print_discovery_status(data: dict) -> None:
+    print(f"{BOLD}ProxBox discovery — free Shadowsocks / V2Ray sources{END}")
+    info(
+        f"enabled={data.get('enabled')} max_ms={data.get('max_ms')} "
+        f"limit={data.get('limit')} timeout={data.get('timeout')}s "
+        f"workers={data.get('workers')}"
+    )
+    for name in ("shadowsocks", "v2ray"):
+        sec = data.get(name) or {}
+        info(
+            f"  {name}: configured sources={sec.get('configured_sources', 0)}, "
+            f"applied proxies={sec.get('applied', 0)}"
+        )
+    info("probe + add reachable proxies: ./proxbox-cli discover --apply")
+
+
+def _print_discovery_result(result: dict) -> None:
+    print(f"{BOLD}ProxBox free Shadowsocks / V2Ray discovery{END} — {result.get('generated', '')}")
+    info(
+        f"threshold max_ms={result.get('max_ms')} limit={result.get('limit')} "
+        f"timeout={result.get('timeout')}s workers={result.get('workers')}"
+    )
+    for name in ("shadowsocks", "v2ray"):
+        sec = result.get(name) or {}
+        if not sec:
+            continue
+        kept = sec.get("accepted") or []
+        if kept:
+            ok(
+                f"{name}: {len(kept)} proxy(ies) ≤ {result['max_ms']}ms "
+                f"(sources={sec.get('fetched_sources', 0)}/"
+                f"{sec.get('configured_sources', 0)}, "
+                f"candidates={sec.get('candidates')}, "
+                f"reachable={sec.get('reachable')})"
+            )
+            for item in kept:
+                info(
+                    f"  {item.get('latency_ms')}ms  {item.get('server')}:{item.get('port')}  "
+                    f"{item.get('type', '-')}  {item.get('name')}"
+                )
+        else:
+            warn(
+                f"{name}: no reachable proxy ≤ {result['max_ms']}ms "
+                f"(sources={sec.get('fetched_sources', 0)}/"
+                f"{sec.get('configured_sources', 0)}, "
+                f"candidates={sec.get('candidates', 0)}, "
+                f"errors={len(sec.get('errors') or [])})"
+            )
+        for err in sec.get("errors") or []:
+            warn(f"  {err}")
+    if result.get("apply_error"):
+        fail(f"apply failed: {result['apply_error']}")
+    elif result.get("applied"):
+        ok(f"applied discovered proxies to {result['applied'].get('path')}")
+    elif result.get("config_error"):
+        warn(f"config regeneration skipped: {result['config_error']}")
+    else:
+        info("write discovered proxies: ./proxbox-cli discover --apply")
+
+
 def cmd_update(args) -> None:
     s = load_settings(getattr(args, "settings", None))
     quiet = getattr(args, "quiet", False)
@@ -651,6 +907,9 @@ def cmd_update(args) -> None:
         except ControllerError as e:
             fail(str(e))
             sys.exit(1)
+
+    # automatic dead/timed-out pruning after source refresh/reload
+    _maybe_prune(s, "refresh", c, quiet=not quiet)
 
     # automatic part of the policy: lowest-ms nodes + replace dead servers
     stats = fastest_policy.maintain(
@@ -710,30 +969,80 @@ def cmd_sources(args) -> None:
             ms = f"{DIM}ms n/a{END}"
         print(f"  {name:<16} {count:>5} nodes   fastest {ms}")
 
-    info("force a refresh now: ./proxbox-cli update")
+    info("force a refresh now: ./proxbox-cli update   (auto-prunes dead nodes after refresh)")
+    info("free low-ms discovery: ./proxbox-cli discover --apply  (Shadowsocks / V2Ray)")
     info("full ranking with ms: ./proxbox-cli fastest   |   all configs: ./proxbox-cli configs")
     info("protocol view: ./proxbox-cli protocols          |   layers: ./proxbox-cli layers")
 
 
-def cmd_layers(args) -> None:
-    """Show/test the external transport layers (Tor, WARP, DNS, V2Ray)."""
-    s = load_settings(getattr(args, "settings", None))
-    from . import warp as warp_mod
+def _layer_dir():
+    from pathlib import Path
 
+    return Path(RUNTIME_DIR) / "layers"
+
+
+def _layer_pid(name: str):
+    return _layer_dir() / f"{name}.pid"
+
+
+def _layer_running(name: str) -> bool:
+    pid_file = _layer_pid(name)
+    if not pid_file.exists():
+        return False
+    try:
+        os.kill(int(pid_file.read_text().strip()), 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def cmd_layers(args) -> None:
+    """Show/test the external transport layers (Tor, DNS tunnel, V2Ray)."""
+    s = load_settings(getattr(args, "settings", None))
     layers = s.get("layers") or {}
     if getattr(args, "start", None):
         name = args.start
-        try:
-            result = warp_mod.start(s, name)
-        except Exception as e:  # noqa: BLE001
-            fail(str(e))
+        layer = layers.get(name)
+        if not layer:
+            fail(f"unknown layer '{name}' — configured: {', '.join(layers) or '(none)'}")
             sys.exit(1)
-        ok(f"layer '{name}' started" + (f" (pid {result.get('pid')})" if result.get("pid") else ""))
+        command = str(layer.get("start_command") or "").strip()
+        if not command:
+            fail(
+                f"layers.{name}.start_command is empty — start the local service "
+                "yourself or set start_command in settings.yaml"
+            )
+            sys.exit(1)
+        layer_dir = _layer_dir()
+        layer_dir.mkdir(parents=True, exist_ok=True)
+        log = open(layer_dir / f"{name}.log", "ab")
+        proc = subprocess.Popen(
+            ["/bin/sh", "-c", command],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            cwd=str(PROJECT_ROOT),
+            start_new_session=True,
+        )
+        _layer_pid(name).write_text(str(proc.pid), encoding="utf-8")
+        ok(f"layer '{name}' started (pid {proc.pid})")
         return
     if getattr(args, "stop", None):
         name = args.stop
-        result = warp_mod.stop(s, name)
-        ok(f"layer '{name}' stopped" if result.get("stopped") else f"layer '{name}' was not running")
+        layer = layers.get(name) or {}
+        command = str(layer.get("stop_command") or "").strip()
+        stopped = False
+        if command:
+            subprocess.run(["/bin/sh", "-c", command], cwd=str(PROJECT_ROOT), check=False)
+            stopped = True
+        pid_file = _layer_pid(name)
+        if pid_file.exists():
+            try:
+                os.kill(int(pid_file.read_text().strip()), signal.SIGTERM)
+                stopped = True
+            except (OSError, ValueError):
+                pass
+            pid_file.unlink(missing_ok=True)
+        ok(f"layer '{name}' stopped" if stopped else f"layer '{name}' was not running")
         return
 
     try:
@@ -762,7 +1071,7 @@ def cmd_layers(args) -> None:
                 "kind": layer.get("kind"),
                 "endpoint": endpoint,
                 "open": opened,
-                "running": warp_mod.running(name),
+                "running": _layer_running(name),
                 "delay": delay,
                 "listen_port": layer.get("listen_port"),
                 "socks_port": layer.get("socks_port"),
@@ -775,7 +1084,7 @@ def cmd_layers(args) -> None:
         print(json.dumps(rows, ensure_ascii=False, indent=2))
         return
 
-    print(f"{BOLD}ProxBox layers — Tor / WARP / DNS tunnel / V2Ray{END}")
+    print(f"{BOLD}ProxBox layers — Tor / DNS tunnel / V2Ray{END}")
     print(
         f"  {'layer':<10} {'on':<4} {'kind':<9} {'endpoint':<22} "
         f"{'open':<6} {'ms':>6}  standalone / chain"
@@ -797,7 +1106,6 @@ def cmd_layers(args) -> None:
     info("chain every task through it: chain_layers: [tor]   or per task: chain: [tor]")
     info("start a configured process: ./proxbox-cli layers --start tor")
     info("Tor: install with 'sudo apt install tor' (endpoint 127.0.0.1:9050)")
-    info("WARP: ./proxbox-cli warp --setup   (free wgcf profile) or run warp-plus on :40000")
     info("DNS tunnel / V2Ray: point layers.<name>.port at your local SOCKS5 bridge")
     info("after editing settings.yaml: ./proxbox-cli setup && ./proxbox-cli restart")
 
@@ -821,6 +1129,7 @@ def cmd_protocols(args) -> None:
                 c.provider_healthcheck(name, timeout=30)
             except ControllerError:
                 pass
+        _maybe_prune(s, "test", c, quiet=True)
 
     rows = []
     for name in names:
@@ -848,70 +1157,18 @@ def cmd_protocols(args) -> None:
             f"  {row['provider']:<16} {row['nodes']:>6}  {ms:>19}  {row.get('name', '-')}"
         )
     print()
+    empty = [row["provider"] for row in rows if not row.get("nodes")]
+    if empty:
+        info(
+            "empty provider(s): " + ", ".join(empty)
+            + " — their groups use empty-fallback: REJECT instead of silently "
+            "falling back to DIRECT (add a live node or refresh sources)"
+        )
+    info("free v2ray/socks/mixed families are included (proto-v2ray, proto-socks, proto-mixed)")
+    info("dead/timed-out nodes are auto-pruned after health tests: ./proxbox-cli prune --dry-run")
     info("standalone configs are included in: ./proxbox-cli configs")
     info("re-test now: ./proxbox-cli protocols --test")
     info("raw ranking: ./proxbox-cli fastest")
-
-
-def cmd_warp(args) -> None:
-    """Free Cloudflare WARP helper (wgcf profile + warp-plus SOCKS)."""
-    s = load_settings(getattr(args, "settings", None))
-    from . import warp as warp_mod
-
-    if getattr(args, "setup", False):
-        info("registering a free Cloudflare WARP account with wgcf ...")
-        try:
-            result = warp_mod.setup(s, force=getattr(args, "force", False))
-        except Exception as e:  # noqa: BLE001
-            fail(str(e))
-            sys.exit(1)
-        if not result.get("ok"):
-            fail(f"WARP setup failed: {result.get('error')}")
-            sys.exit(1)
-        ok(f"WireGuard profile: {result['profile']}")
-        info("then set in settings.yaml:  layers.warp.kind: wireguard")
-        info("or run a local SOCKS bridge (warp-plus) on 127.0.0.1:40000")
-        return
-
-    if getattr(args, "start", False):
-        try:
-            result = warp_mod.start(s, "warp")
-        except Exception as e:  # noqa: BLE001
-            fail(str(e))
-            sys.exit(1)
-        ok(f"warp layer started (pid {result.get('pid')})")
-        return
-    if getattr(args, "stop", False):
-        warp_mod.stop(s, "warp")
-        ok("warp layer stopped")
-        return
-
-    layer = (s.get("layers") or {}).get("warp") or {}
-    proxy = warp_mod.profile_proxy(s, layer) if layer else None
-    if getattr(args, "test", False):
-        try:
-            c = controller(s)
-            delay = c.proxy_delay("layer-warp", s["general"]["health_check_url"], timeout=8000)
-            if delay > 0:
-                ok(f"WARP layer works: {delay}ms")
-            else:
-                warn("WARP layer did not answer (endpoint may be blocked on this network)")
-        except ControllerError as e:
-            warn(f"WARP test skipped: {e}")
-        return
-
-    print(f"{BOLD}Cloudflare WARP{END}")
-    info(f"  enabled   : {bool(layer.get('enabled'))}")
-    info(f"  kind      : {layer.get('kind')}")
-    info(f"  endpoint  : {layer.get('server')}:{layer.get('port')}")
-    info(f"  profile   : {warp_mod._profile_path(s, layer)}")
-    if proxy:
-        ok(f"  wgcf profile ready: {proxy.get('server')}:{proxy.get('port')} ({proxy.get('ip', '-')})")
-    else:
-        warn("  no wgcf profile yet — run: ./proxbox-cli warp --setup")
-    info("  start SOCKS mode : ./proxbox-cli warp --start  (needs bin/warp-plus)")
-    info("  native WireGuard : layers.warp.kind: wireguard + enabled: true, then setup/restart")
-    info("  free and optional: WARP may be blocked on some ISPs; Tor/V2Ray/DNS layers still work")
 
 
 def cmd_seed(args) -> None:
@@ -1104,7 +1361,10 @@ def cmd_upgrade(args) -> None:
     must_pull = bool(report.get("update_available")) or bool(getattr(args, "ref", None))
     if not must_pull and not getattr(args, "force", False):
         if not getattr(args, "no_install", False):
-            info("nothing to update. To rebuild configs anyway: ./install.sh --refresh")
+            info(
+                "nothing to update. To rebuild configs anyway: "
+                "./install.sh --refresh"
+            )
         return
 
     if report.get("dirty") and not (getattr(args, "stash", False) or getattr(args, "force", False)):
@@ -1139,7 +1399,10 @@ def cmd_upgrade(args) -> None:
         info("--no-install given — apply the new code later with: ./install.sh --refresh")
         return
 
-    info("reinstalling: venv deps, runtime configs, cron, systemd, global commands ...")
+    info(
+        "reinstalling: venv deps, runtime configs, protocols, cron, "
+        "systemd, global commands ..."
+    )
     rc = updater.reinstall()
     if rc != 0:
         fail(
@@ -1257,6 +1520,7 @@ def cmd_test(args) -> None:
         except Exception as e:  # noqa: BLE001
             elapsed = int((time.monotonic() - started) * 1000)
             print(f"{BOLD}{t['name']}{END} (:{t['port']}) : {RED}FAILED{END} ({elapsed}ms) — {e}")
+    _maybe_prune(s, "test", quiet=False)
     info("these IPs must differ from the direct IP above")
     info("node latency (ms) per task: ./proxbox-cli configs")
 
@@ -1287,7 +1551,19 @@ def cmd_run(args) -> None:
         fail("no command given — usage: ./proxbox-cli run task1-eu -- curl https://api.ipify.org")
         sys.exit(1)
     info(f"via {task['name']} (:{task['port']}): {' '.join(cmd)}")
-    os.execvp("proxychains4", ["proxychains4", "-f", str(conf), *cmd])
+    try:
+        proc = subprocess.run(["proxychains4", "-f", str(conf), *cmd])
+        code = int(proc.returncode)
+    except KeyboardInterrupt:
+        code = 130
+    # Automatic dead/timed-out pruning after the run (and after its exit).
+    try:
+        from .prune import run_prune
+
+        run_prune(s, controller(s), trigger="run", timeout=15)
+    except Exception:  # noqa: BLE001
+        pass
+    sys.exit(code)
 
 
 def cmd_list_sources(args) -> None:
@@ -1362,7 +1638,7 @@ def cmd_doctor(args) -> None:
         layers = s.get("layers") or {}
         enabled = [n for n, l in layers.items() if l.get("enabled")]
         if not enabled:
-            return "no external layer enabled (Tor/WARP/DNS/V2Ray) — optional"
+            return "no external layer enabled (Tor/DNS/V2Ray) — optional"
         detail = []
         for name in enabled:
             layer = layers[name]
@@ -1370,6 +1646,25 @@ def cmd_doctor(args) -> None:
             detail.append(f"{name}={'open' if opened else 'CLOSED'}")
         return ", ".join(detail)
     check("layers (optional)", _layers, critical=False)
+
+    def _prune_discovery():
+        from . import discovery
+
+        pr = s.get("prune") or {}
+        st = discovery.status(s)
+        ss = st.get("shadowsocks") or {}
+        v2 = st.get("v2ray") or {}
+        return (
+            f"prune={'on' if pr.get('enabled', True) else 'off'} "
+            f"(refresh/run/test, dead/timeout/{pr.get('max_delay_ms', 650)}ms); "
+            f"discovery={'on' if st.get('enabled') else 'off'} "
+            f"max_ms={st.get('max_ms')} — "
+            f"shadowsocks={ss.get('configured_sources', 0)} sources "
+            f"({ss.get('applied', 0)} applied), "
+            f"v2ray={v2.get('configured_sources', 0)} sources "
+            f"({v2.get('applied', 0)} applied)"
+        )
+    check("auto-prune + free discovery", _prune_discovery, critical=False)
 
     check("proxychains4 installed", lambda: (
         "found" if shutil.which("proxychains4")
@@ -1435,7 +1730,11 @@ def cmd_web(args) -> None:
         ok(f"dashboard: http://<server-ip>:{port}/  (local: http://127.0.0.1:{port}/)")
     else:
         ok(f"dashboard: http://{host}:{port}/")
-    info("bind: " + host + f":{port}  (API: /api/servers, /api/refresh, /healthz)")
+    info(
+        "bind: " + host + f":{port}  "
+        "(API: /api/servers, /api/refresh, /api/prune, /api/discovery, /healthz)"
+    )
+    info("dashboard shows protocols/servers with ms, auto-prune and discovery controls.")
     info("Ctrl+C stops the web server; mihomo keeps running.")
     cmd = [sys.executable, str(manage), "runserver", f"{host}:{port}", "--noreload"]
     try:
@@ -1460,11 +1759,11 @@ def cmd_where(args) -> None:
         ("fastest servers (txt)", FASTEST_TXT),
         ("fastest servers (yaml)", FASTEST_YAML),
         ("protocol providers", PROVIDERS_DIR / "proto-reality.yaml"),
+        ("discovered free configs", PROJECT_ROOT / "runtime" / "discovered"),
+        ("discovery module", PROJECT_ROOT / "proxbox" / "discovery.py"),
         ("web dashboard (Django)", PROJECT_ROOT / "web"),
         ("web wrapper", PROJECT_ROOT / "web.sh"),
         ("offline seeds", PROJECT_ROOT / "seeds" / "providers"),
-        ("WARP profile", PROJECT_ROOT / "runtime" / "warp"),
-        ("layer processes/logs", PROJECT_ROOT / "runtime" / "layers"),
         ("self-updater", PROJECT_ROOT / "update.sh"),
         ("installer", PROJECT_ROOT / "install.sh"),
         ("mihomo log", MIHOMO_LOG),
@@ -1501,15 +1800,19 @@ def _help_epilog() -> str:
     return f"""
 QUICK START
   ./proxbox-cli setup          # download sources -> runtime/providers/*.yaml + build runtime/
-  ./proxbox-cli start          # start mihomo (systemd if installed, else background)
+  ./proxbox-cli start          # start mihomo
+  ./proxbox-cli status         # task ports/nodes/ms + prune/discovery summary
   ./proxbox-cli configs        # every config + current node + latency (ms)
-  ./proxbox-cli protocols      # vless/reality/vmess/... + fastest ms per protocol
-  ./proxbox-cli web            # Django dashboard: protocols + ms on :8009
-  ./proxbox-cli layers         # Tor/WARP/DNS/V2Ray layers + chains (optional)
+  ./proxbox-cli protocols      # v2ray/vless/vmess/reality/socks/mixed/... + fastest ms
+  ./proxbox-cli prune          # remove confirmed dead/timed-out/>650ms nodes (also automatic)
+  ./proxbox-cli discover --apply  # find free low-ms Shadowsocks / V2Ray servers
+  ./proxbox-cli web            # Django dashboard (dead servers hidden by default) on :8009
+  ./proxbox-cli layers         # Tor/DNS/V2Ray layers + chains (optional)
   ./proxbox-cli selftest       # one-shot test of sources/protocols/layers/configs
   ./px 1 curl -s https://api.ipify.org
   ./sx 1 curl -s https://api.ipify.org
   ./proxbox-cli doctor         # full health check
+  ./proxbox-cli help status    # detailed help for one command
 
 GLOBAL USE  (works from ANY directory after ./install.sh)
   proxychains4 -f runtime/proxychains/task1-eu.conf curl -s https://api.ipify.org
@@ -1538,10 +1841,12 @@ WEB DASHBOARD  (Django, default :8009)
   ./web.sh                          # same, from any shell
   ./proxbox-cli web --host 127.0.0.1 --port 8009   # local-only
   settings.yaml: web.host, web.port (valid range 1-65535; 80009 is above the maximum TCP port, use 8009)
-  The page lists every protocol/server with ms (lowest first), shows the task
-  ID for ./px / ./sx / proxychains4, and has refresh-all / refresh-protocol
-  buttons (background job + live status). APIs: /api/servers, /api/refresh,
-  /api/refresh/status, /healthz.
+  The page lists every live protocol/server with ms (lowest first), hides dead
+  servers by default (opt in with the "show dead" filter or ?include_dead=1 on
+  the API), shows task IDs for ./px / ./sx / proxychains4, and has refresh-all /
+  refresh-protocol / prune-dead / discover-free buttons (background job + live
+  status). APIs: /api/servers, /api/refresh, /api/refresh/status, /api/prune,
+  /api/discovery, /api/discovery/status, /healthz.
 
 SELF-UPDATE  (keeps settings.yaml and runtime/providers/)
   ./update.sh                 # git pull + reinstall + restart
@@ -1559,6 +1864,10 @@ FASTEST SERVERS  (always lowest ms first — the same policy as the auto part)
   ./proxbox-cli fastest --pick task2-fastest --index 1   # pin rank #1 (fastest)
   ./proxbox-cli fastest --best-all        # pin every select group to its fastest
   ./proxbox-cli maintain                  # replace dead/slow servers right now
+  ./proxbox-cli prune                     # delete dead/timed-out servers from caches
+  ./proxbox-cli prune --dry-run --json    # preview only (auto after refresh/run/test)
+  hard policy: never use dead servers or servers above 650ms (lower allowed;
+  0/>650 config values clamp to 650ms); auto-prune removes them.
   ./proxbox-cli maintain --all --dry-run  # preview the fastest-node switches
   ranking files: runtime/fastest.txt (human) | runtime/fastest.yaml (mihomo)
   auto: `autoupdate --install` refreshes sources + runs the watchdog every
@@ -1568,25 +1877,44 @@ FASTEST SERVERS  (always lowest ms first — the same policy as the auto part)
 PROTOCOLS + LAYERS  (all free; combined configs are generated automatically)
   ./proxbox-cli protocols                 # node count + fastest ms per protocol
   ./proxbox-cli protocols --test          # refresh health history, then rank
-  ./proxbox-cli layers                    # Tor/WARP/DNS/V2Ray endpoint + open/closed
+  ./proxbox-cli layers                    # Tor/DNS/V2Ray endpoint + open/closed
   ./proxbox-cli layers --test             # measure each layer's latency
   ./proxbox-cli layers --start tor        # run layers.tor.start_command
-  ./proxbox-cli warp --setup              # free wgcf profile (WireGuard layer)
-  ./proxbox-cli warp --start              # local warp-plus SOCKS on :40000
   ./proxbox-cli selftest --quick          # sources + protocol/layer port status
   ./proxbox-cli selftest                  # + exit IP and round-trip ms per config
 
   protocol providers (one file each, free nodes from every source):
-    ss vmess vless trojan hysteria2 tuic anytls socks5 http
+    ss vmess vless v2ray trojan hysteria2 tuic anytls socks5 socks mixed http
     + privoxy burp quic (Hysteria2/TUIC/VLESS QUIC subset) pac (PAC files)
     + reality (VLESS XTLS subset)
+    v2ray = additive family (vless/vmess/reality); socks = SOCKS5 family;
+    mixed = mixed HTTP+SOCKS5 source/listener label (SOCKS5 wire type).
     standalone configs: proto-reality, proto-vless, proto-hysteria2, proto-vmess,
     proto-trojan, proto-ss, proto-anytls, proto-tuic, proto-privoxy, proto-burp,
-    proto-quic, proto-pac, proto-http, proto-socks5 (ports in `configs`)
+    proto-quic, proto-pac, proto-http, proto-socks5, proto-v2ray, proto-socks,
+    proto-mixed (ports in `configs`)
+
+  automatic dead/slow-node cleanup (settings.yaml: prune.*):
+    after refresh (dashboard/update), run (run command exits) or health test
+    (test/protocols --test/fastest --refresh) confirmed timed-out nodes
+    (health history delay <= 0, min_failures) and measured servers above
+    max_delay_ms (hard cap 650ms) are removed from source caches; untested
+    nodes are kept. Configs/providers/fastest ranking rebuild and mihomo
+    reloads automatically. Manual: ./proxbox-cli prune [--dry-run]
+
+  free endpoint discovery (settings.yaml: discovery.*):
+    ./proxbox-cli discover --status     # configured sources + applied counts
+    ./proxbox-cli discover --apply      # fetch free Shadowsocks/V2Ray sources,
+                                         # TCP-probe candidates <= discovery.max_ms,
+                                         # keep the fastest limit entries and save
+                                         # them into the managed discovered: block
+                                         # of settings.yaml (then rebuild configs)
+    discovery.shadowsocks_sources / discovery.v2ray_sources accept public
+    subscription URLs or individual ss:// / vless:// / vmess:// share links.
+    A failed source keeps its previously applied entries; nothing is faked.
 
   external layers (optional local bridges):
     tor       127.0.0.1:9050   (sudo apt install tor)
-    warp      127.0.0.1:40000  (warp-plus) or native WireGuard (wgcf profile)
     dnstunnel 127.0.0.1:7300   (dnstt-client / slipstream SOCKS)
     v2ray     127.0.0.1:10808  (xray/v2ray local SOCKS inbound)
     enable in settings.yaml: layers.<name>.enabled: true   (or "auto")
@@ -1641,11 +1969,11 @@ SETTINGS.YAML REFERENCE  (the only file you normally edit)
   subscription:            single source (backwards compatible)
     url                  base64 ss:// list or clash yaml URL
     mirror_url           fallback URL used by list-sources/doctor
-    user_agent           browser-like UA (Cloudflare requires it)
+    user_agent           browser-like UA (some free CDNs require it)
     interval_seconds     auto-refresh period in seconds (default 1800 = 30 min)
     exclude_filter       regex of node names to drop (e.g. "(?i)iran|tehran")
 
-  subscriptions: []        OPTIONAL multi-source mode (replaces `subscription:`)
+  subscriptions: []        OPTIONAL several sources at once (replaces `subscription:`)
     - name: source1
       url: https://...
       interval_seconds: 1800
@@ -1668,26 +1996,42 @@ SETTINGS.YAML REFERENCE  (the only file you normally edit)
     lazy                 false = re-test url-test groups every interval
     stale_after_seconds  re-test a node without fresh latency after this time
     top_n                how many servers `fastest` / fastest.yaml keep
-    max_delay_ms         ignore servers slower than this (0 = no limit)
+    max_delay_ms         hard cutoff: never use dead servers or servers above
+                         650ms; lower allowed, 0/>650 clamp to 650
     replace_slower       replace a live but much slower select node
     slower_margin_ms     how many ms slower before replacing a live node
     watchdog_minutes     cron interval that replaces dead/slow nodes (default 2)
 
   protocols:               per-protocol providers + standalone configs
-    enabled              [ss, vmess, vless, trojan, hysteria2, tuic, anytls]
+    enabled              [ss, vmess, vless, v2ray, trojan, hysteria2, tuic, anytls, socks5, socks, mixed]
     max_per_provider      cap of nodes kept in each proto-*.yaml (default 400)
     standalone           list of (name, protocol, port, socks_port, strategy)
                          (reality is derived from VLESS nodes automatically)
 
   layers:                  optional local transport layers
     <name>.enabled       true | false | auto (auto = enable when its port is open)
-    <name>.kind          socks5 | wireguard | auto | protocol
+    <name>.kind          socks5 | auto | protocol
     <name>.server/port   local SOCKS endpoint, e.g. tor 127.0.0.1:9050
     <name>.listen_port   standalone mixed port generated for the layer
     <name>.socks_port    standalone SOCKS5-only port
     <name>.port_offset   chained configs use task.port + port_offset
     <name>.chain         [] | all task names (overrides chain_layers)
   chain_layers: []         e.g. [tor] = every task also gets a -via-tor config
+
+  prune:                   automatic dead/timed-out/>650ms node removal
+    enabled              true = automatic pruning active
+    after_refresh        prune after refresh (default true)
+    after_run            prune after `run` exits (default true)
+    after_test           prune after health tests (default true)
+    min_failures         failed history entries needed before removal (default 1)
+    max_delay_ms         remove measured nodes above this ms (hard cap 650;
+                         lower allowed, 0/>650 clamp to 650)
+    max_remove_percent   cap removed per source per run (0 = no cap)
+
+  discovery:               free low-ms Shadowsocks / V2Ray discovery
+    enabled, max_ms (hard cap 650), limit, timeout, workers
+    shadowsocks_sources  public URLs / ss:// share links feeding the ss provider
+    v2ray_sources        public URLs / vless:// / vmess:// links for V2Ray family
 
   tasks:                   each task = mixed port + optional socks port + proxy group
     - name               group + proxychains file name (runtime/proxychains/<name>.conf)
@@ -1698,7 +2042,7 @@ SETTINGS.YAML REFERENCE  (the only file you normally edit)
       lb_strategy        only for load-balance: round-robin | consistent-hashing | sticky-sessions
       protocol           OPTIONAL use only one protocol provider (reality, vless, ...)
       providers          OPTIONAL explicit provider list (source/proto names)
-      chain              OPTIONAL layers for this task only, e.g. [tor, warp]
+      chain              OPTIONAL layers for this task only, e.g. [tor]
 
   shadowsocks: []         OPTIONAL own Shadowsocks servers (shortcut)
     - name: my-ss
@@ -1710,9 +2054,10 @@ SETTINGS.YAML REFERENCE  (the only file you normally edit)
 
   static_proxies: []      OPTIONAL full mihomo proxy dicts (ss, vmess, vless, trojan, hysteria2, ...)
                           Your own servers appear in EVERY task group and can be selected.
+                          Discovered proxies are merged here automatically.
 
 SOURCES / AUTO-UPDATE
-  Sources are downloaded by Python (reliable behind Cloudflare), parsed into
+  Sources are downloaded by Python (reliable behind strict CDNs), parsed into
   runtime/providers/<name>.yaml, and mihomo reads those local `type: file` providers.
     ./proxbox-cli update                download all sources now + reload mihomo
     ./proxbox-cli maintain              enforce fastest policy / replace dead nodes
@@ -1736,7 +2081,6 @@ GENERATED FILES (do not edit by hand; regenerate with ./proxbox-cli setup)
   runtime/tasks.tsv                   index / name / mixed port / socks port
   runtime/aliases.sh                  source-able shell functions px1..pxN, sx1..sxN
   seeds/providers/*.yaml              offline seed cache (see `seed --export`)
-  runtime/warp/wgcf-profile.conf      free WARP WireGuard profile (`warp --setup`)
   bin/aliases/px1 .. pxN, sx1 .. sxN  executable shortcuts
   proxychains4                        global wrapper (project-relative -f paths)
   update.sh                           self-updater (git pull + reinstall)
@@ -1758,11 +2102,40 @@ DOCUMENTATION
   Project root: {root}
 
 MORE HELP
+  ./proxbox-cli help                show this full guide (also `-h` / `--help`)
   ./proxbox-cli <command> -h        detailed options for one command
   ./proxbox-cli fastest -h          fastest-server list / interactive pick
   ./proxbox-cli maintain -h         dead/slow node replacement policy
+  ./proxbox-cli prune -h            automatic dead/timed-out/>650ms removal
+  ./proxbox-cli discover -h         free Shadowsocks / V2Ray discovery
   ./px -h   /   ./sx -h             shortcut usage and task table
 """
+
+
+def cmd_help(args) -> None:
+    """Show the full guide or help for one command (``proxbox-cli help status``)."""
+    parser = build_parser()
+    topic = getattr(args, "topic", None)
+    if not topic:
+        parser.print_help()
+        return
+    topic = str(topic).strip()
+    sub_action = next(
+        (a for a in parser._actions if isinstance(a, argparse._SubParsersAction)), None
+    )
+    choices = getattr(sub_action, "choices", {}) or {}
+    if topic not in choices:
+        matches = [name for name in choices if name.startswith(topic)]
+        if len(matches) == 1:
+            topic = matches[0]
+        else:
+            fail(f"unknown help topic '{topic}' (try: ./proxbox-cli help)")
+            sys.exit(2)
+    try:
+        parser.parse_args([topic, "--help"])
+    except SystemExit as exc:
+        if exc.code not in (0, None):
+            raise
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1771,8 +2144,11 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
             f"ProxBox v{__version__} — self-contained mihomo proxy manager.\n"
-            "Auto-updating subscription sources + proxychains4/SOCKS5 helpers.\n"
-            "Run `./proxbox-cli -h` for the full guide (tasks, settings, px/sx, shadowsocks)."
+            "Auto-updating subscription sources + proxychains4/SOCKS5 helpers,\n"
+            "free Shadowsocks/V2Ray discovery, automatic dead/>650ms pruning, and a\n"
+            "self-contained Django dashboard behind stable mixed/SOCKS5 ports.\n"
+            "Run `./proxbox-cli -h` or `./proxbox-cli help` for the full guide "
+            "(tasks, settings, px/sx, shadowsocks, discovery)."
         ),
         epilog=_help_epilog(),
         add_help=True,
@@ -1780,6 +2156,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=f"ProxBox {__version__}")
     p.add_argument("--settings", help="alternative settings.yaml path", default=None)
     sub = p.add_subparsers(dest="command", required=True, title="commands", metavar="<command>")
+
+    hp = sub.add_parser(
+        "help",
+        help="show full help or help for one command (e.g. `help status`)",
+        description="Show the full ProxBox guide, or `help <command>` for a "
+                    "specific command (for example: ./proxbox-cli help status).",
+    )
+    hp.add_argument("topic", nargs="?", help="command name (e.g. status, setup, discover)")
+    hp.set_defaults(func=cmd_help)
 
     stp = sub.add_parser(
         "setup",
@@ -1799,16 +2184,24 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("restart", help="stop + start mihomo").set_defaults(func=cmd_restart)
     sub.add_parser(
         "status",
-        help="show service and mixed/socks port status, sorted by latency (ms)",
+        help="show service, mixed/socks port status, prune and discovery status",
+        description="Show mihomo service/process, mixed/socks port status, "
+                    "auto-prune and free Shadowsocks/V2Ray discovery status, "
+                    "then every task port/node/latency (ms), sorted by ms.",
     ).set_defaults(func=cmd_status)
 
     wp = sub.add_parser(
         "web",
-        help="run the Django dashboard (all protocols + ms, port 8009 by default)",
-        description="Start the ProxBox Django dashboard. It lists every protocol/server "
-                    "with latency in ms (lowest first), shows task IDs usable with ./px, "
+        help="run the Django dashboard (live protocols + ms, dead servers hidden, port 8009)",
+        description="Start the ProxBox Django dashboard. It lists every live protocol/server "
+                    "with latency in ms (lowest first, dead servers hidden by default with "
+                    "an opt-in show-dead toggle), shows task IDs usable with ./px, "
                     "./sx and proxychains4, and offers buttons to refresh all sources or "
-                    "one protocol. Default bind: 0.0.0.0:8009 (settings.yaml: web.host/web.port).",
+                    "one protocol, prune dead nodes, and discover free Shadowsocks/V2Ray "
+                    "servers. APIs include /api/servers (pass include_dead=1 to include "
+                    "dead nodes), /api/refresh, /api/refresh/status, /api/prune, "
+                    "/api/discovery, /api/discovery/status, /healthz. "
+                    "Default bind: 0.0.0.0:8009 (settings.yaml: web.host/web.port).",
     )
     wp.add_argument("--host", help="bind address (default: web.host, 0.0.0.0)")
     wp.add_argument("--port", type=int, help="TCP port (default: web.port, 8009)")
@@ -1858,10 +2251,11 @@ def build_parser() -> argparse.ArgumentParser:
     mp = sub.add_parser(
         "maintain",
         aliases=["watchdog"],
-        help="apply the fastest policy now (replace dead/slow servers)",
+        help="apply the fastest policy now (replace dead/>650ms servers)",
         description="Re-rank nodes by ms and repair every task: dead select nodes "
-                    "are replaced with the fastest alive match, url-test/fallback "
-                    "groups are re-tested, and runtime/fastest.* is refreshed. "
+                    "and nodes above 650ms are never used (replaced with the fastest "
+                    "alive match), url-test/fallback groups are re-tested, and "
+                    "runtime/fastest.* is refreshed. "
                     "Installed in cron by `autoupdate --install` every "
                     "fastest.watchdog_minutes.",
     )
@@ -1874,8 +2268,9 @@ def build_parser() -> argparse.ArgumentParser:
     mp.set_defaults(func=cmd_maintain)
 
     up = sub.add_parser("update", help="refresh subscription sources now + reload mihomo providers",
-                        description="Python downloads each source (Cloudflare-safe), rewrites "
+                        description="Python downloads each source reliably, rewrites "
                                     "runtime/providers/*.yaml, reloads mihomo providers, "
+                                    "auto-prunes confirmed dead/timed-out/>650ms nodes, "
                                     "re-picks the fastest alive nodes (lowest ms) and "
                                     "replaces servers that died. To update ProxBox itself "
                                     "use: ./proxbox-cli upgrade")
@@ -1884,6 +2279,50 @@ def build_parser() -> argparse.ArgumentParser:
     up.add_argument("--offline", action="store_true",
                     help="reload cached/seed providers without downloading")
     up.set_defaults(func=cmd_update)
+    prp = sub.add_parser(
+        "prune",
+        help="remove confirmed dead/timed-out/>650ms servers from provider caches",
+        description="Inspect mihomo provider health history and remove nodes whose "
+                    "latest check timed out (delay <= 0 with prune.min_failures failures) "
+                    "or whose measured delay is above max_delay_ms (hard ceiling 650ms; "
+                    "dead or >650ms servers are never used). Untested nodes are preserved. "
+                    "Rebuilds protocol providers, runtime configs and fastest ranking, "
+                    "reloads mihomo, refreshes snapshot. Runs automatically after "
+                    "refresh/run/test unless disabled in settings.yaml prune.*. "
+                    "--dry-run previews counts without writing.",
+    )
+    prp.add_argument("--dry-run", action="store_true", help="only report what would be removed")
+    prp.add_argument("--healthcheck", action="store_true",
+                     help="health-check source providers first (slower, fresh history)")
+    prp.add_argument("--no-reload", action="store_true", help="do not reload mihomo providers/config")
+    prp.add_argument("--no-artifacts", action="store_true", help="skip fastest/snapshot artifacts")
+    prp.add_argument("--timeout", type=int, default=None, help="health-check timeout (seconds)")
+    prp.add_argument("--json", action="store_true", help="machine-readable output")
+    prp.set_defaults(func=cmd_prune)
+
+    dsp = sub.add_parser(
+        "discover",
+        aliases=["discovery"],
+        help="find free low-ms Shadowsocks / V2Ray servers",
+        description="Fetch free public subscription URLs and share links configured in "
+                    "discovery.shadowsocks_sources / discovery.v2ray_sources, parse "
+                    "Shadowsocks and V2Ray family servers, measure TCP latency, keep "
+                    "reachable servers at or below discovery.max_ms (hard cap 650ms), "
+                    "and with --apply save them into the managed discovered: block "
+                    "in settings.yaml, then rebuild runtime configs.",
+    )
+    dsp.add_argument("--apply", action="store_true",
+                     help="write accepted endpoints into settings.yaml discovered: block")
+    dsp.add_argument("--dry-run", action="store_true", help="probe only; do not update settings")
+    dsp.add_argument("--status", action="store_true", help="show configured discovery state (no network)")
+    dsp.add_argument("--kind", action="append", metavar="KIND",
+                     help="shadowsocks | v2ray | all (repeatable/comma-separated)")
+    dsp.add_argument("--max-ms", type=int, default=None, help="override discovery.max_ms")
+    dsp.add_argument("--limit", type=int, default=None, help="max accepted endpoints per family")
+    dsp.add_argument("--timeout", type=float, default=None, help="TCP probe timeout seconds")
+    dsp.add_argument("--workers", type=int, default=None, help="concurrent probes")
+    dsp.add_argument("--json", action="store_true", help="machine-readable output")
+    dsp.set_defaults(func=cmd_discover)
 
     au = sub.add_parser("autoupdate", help="install/remove/show the automatic refresh + watchdog cron jobs",
                         description="Two user cron jobs: source refresh every "
@@ -1964,7 +2403,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     lp2 = sub.add_parser(
         "layers",
-        help="show/test Tor / WARP / DNS tunnel / V2Ray layers",
+        help="show/test Tor / DNS tunnel / V2Ray layers",
         description="Every external transport layer with its endpoint, standalone ports "
                     "and combined (chained) configs. Layers are optional: enable one in "
                     "settings.yaml (enabled: true or auto) and chain it with chain_layers.",
@@ -1978,28 +2417,15 @@ def build_parser() -> argparse.ArgumentParser:
     pp = sub.add_parser(
         "protocols",
         help="show per-protocol node counts and fastest latency (ms)",
-        description="Every protocol provider (vless, reality, vmess, trojan, ss, "
-                    "hysteria2, anytls, tuic) with cached node count and the fastest "
-                    "measured node. Standalone proto-* configs are listed by `configs`.",
+        description="Every protocol provider (v2ray/vless/vmess/reality, socks/socks5, "
+                    "mixed, trojan, ss, hysteria2, anytls, tuic, http, privoxy, burp, "
+                    "quic, pac) with cached node count and the fastest measured node. "
+                    "Standalone proto-* configs are listed by `configs`. --test "
+                    "auto-prunes dead/timed-out nodes afterwards.",
     )
     pp.add_argument("--json", action="store_true", help="machine-readable output")
     pp.add_argument("--test", action="store_true", help="re-run health checks now")
     pp.set_defaults(func=cmd_protocols)
-
-    wp = sub.add_parser(
-        "warp",
-        help="free Cloudflare WARP: wgcf profile + local SOCKS/WireGuard layer",
-        description="Register a free WARP account with wgcf (--setup), then use it as "
-                    "a mihomo WireGuard layer (layers.warp.kind: wireguard) or a local "
-                    "warp-plus SOCKS bridge (--start). Optional and free.",
-    )
-    wp.add_argument("--setup", action="store_true", help="register + generate the wgcf profile")
-    wp.add_argument("--force", action="store_true", help="re-register even if a profile exists")
-    wp.add_argument("--start", action="store_true", help="start warp-plus SOCKS mode")
-    wp.add_argument("--stop", action="store_true", help="stop the warp layer process")
-    wp.add_argument("--show", action="store_true", help="show WARP/profile status (default)")
-    wp.add_argument("--test", action="store_true", help="measure the WARP layer latency")
-    wp.set_defaults(func=cmd_warp)
 
     st2 = sub.add_parser(
         "selftest",

@@ -62,16 +62,21 @@ SUPPORTED_PROTOCOLS = (
 # Protocols that are commonly offered by free public subscriptions.  HTTP
 # proxies are included because the free privoxy/burp/PAC sources requested by
 # users are ordinary open HTTP/SOCKS proxies; treat them as public and
-# untrusted (never send credentials through them).
+# untrusted (never send credentials through them).  ``v2ray``, ``socks`` and
+# ``mixed`` are family labels (v2ray expands to vless/vmess/reality, socks to
+# socks5, mixed to HTTP+SOCKS5 listeners) and are additive aliases.
 DEFAULT_PROTOCOLS = (
     "ss",
     "vmess",
     "vless",
+    "v2ray",
     "trojan",
     "hysteria2",
     "tuic",
     "anytls",
     "socks5",
+    "socks",
+    "mixed",
     "http",
     "privoxy",
     "burp",
@@ -185,6 +190,17 @@ def protocol_matches(proxy: dict | None, wanted) -> bool:
     if "quic" in wanted and is_quic(proxy):
         return True
     if "reality" in wanted and is_reality(proxy):
+        return True
+    # Additive family aliases -------------------------------------------
+    if "v2ray" in wanted and ptype in ("vless", "vmess"):
+        return True
+    if "socks" in wanted and ptype in ("socks5", "socks4"):
+        return True
+    if "socks5" in wanted and label in ("socks", "socks5"):
+        return True
+    if "mixed" in wanted and label == "mixed":
+        return True
+    if "vless" in wanted and label == "v2ray" and ptype == "vless":
         return True
     return False
 
@@ -622,7 +638,7 @@ def parse_socks(uri: str) -> dict | None:
         username, password = userinfo.split(":", 1)
     elif userinfo:
         username = userinfo
-    return {
+    out: dict = {
         "name": name or f"{server}:{port}",
         "type": "socks5",
         "server": server,
@@ -631,6 +647,38 @@ def parse_socks(uri: str) -> dict | None:
         "password": password,
         "udp": True,
     }
+    if scheme in ("socks", "socks5h", "socks4", "socks4a"):
+        out["protocol"] = "socks"
+    elif scheme in ("mixed", "mix"):
+        out["protocol"] = "mixed"
+    return out
+
+
+def parse_mixed(uri: str) -> dict | None:
+    """A ``mixed://`` listener (HTTP + SOCKS5 on the same port).
+
+    mihomo has no wire type named ``mixed``; the SOCKS5 client works with
+    mixed listeners, while the ``protocol: mixed`` label keeps mixed sources
+    grouped under ``proto-mixed``.
+    """
+    return parse_socks(uri)
+
+
+def parse_v2ray(uri: str) -> dict | None:
+    """Parse a generic ``v2ray://`` share link into VLESS/VMess mihomo node.
+
+    Free lists publish v2ray links either as base64 VMess JSON or as a
+    VLESS-style ``v2ray://uuid@host:port?...`` URI.  The node keeps its real
+    mihomo wire type and receives the additive ``v2ray`` family label.
+    """
+    rest = uri[len("v2ray://") :]
+    node = parse_vmess("vmess://" + rest)
+    if node is None:
+        node = parse_vless("vless://" + rest)
+    if node is None:
+        return None
+    node["protocol"] = "v2ray"
+    return node
 
 
 def parse_http(uri: str) -> dict | None:
@@ -801,8 +849,14 @@ _PARSERS = {
     "hy2": parse_hysteria2,
     "tuic": parse_tuic,
     "anytls": parse_anytls,
+    "v2ray": parse_v2ray,
     "socks": parse_socks,
+    "socks4": parse_socks,
+    "socks4a": parse_socks,
     "socks5": parse_socks,
+    "socks5h": parse_socks,
+    "mixed": parse_mixed,
+    "mix": parse_mixed,
     "http": parse_http,
     "https": parse_http,
     "privoxy": parse_privoxy,

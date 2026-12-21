@@ -23,8 +23,6 @@ RUNTIME_DIR = PROJECT_ROOT / "runtime"
 CONFIG_FILE = RUNTIME_DIR / "config.yaml"
 PROXYCHAINS_DIR = RUNTIME_DIR / "proxychains"
 PROVIDERS_DIR = RUNTIME_DIR / "providers"
-WARP_DIR = RUNTIME_DIR / "warp"
-LAYERS_DIR = RUNTIME_DIR / "layers"
 MIHOMO_PID = RUNTIME_DIR / "mihomo.pid"
 LOGS_DIR = PROJECT_ROOT / "logs"
 MIHOMO_LOG = LOGS_DIR / "mihomo.log"
@@ -58,6 +56,4 @@ def ensure_dirs() -> None:
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
     PROXYCHAINS_DIR.mkdir(parents=True, exist_ok=True)
     PROVIDERS_DIR.mkdir(parents=True, exist_ok=True)
-    WARP_DIR.mkdir(parents=True, exist_ok=True)
-    LAYERS_DIR.mkdir(parents=True, exist_ok=True)
     LOGS_DIR.mkdir(parents=True, exist_ok=True)

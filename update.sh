@@ -7,11 +7,13 @@
 #    1. `git fetch` and reports how many commits you are behind
 #    2. fast-forwards the checkout (refuses to touch local changes unless
 #       --stash is given)
-#    3. re-runs the installer in refresh mode: venv deps, runtime configs,
-#       cron jobs, systemd unit, global commands, restart + doctor
+#    3. re-runs the installer in refresh mode: venv deps, runtime configs
+#       (providers, protocols, tasks and newly added sources), cron jobs,
+#       systemd unit, global commands, restart + doctor
 #
 #  settings.yaml and runtime/providers/ are preserved. Only generated files
-#  are rebuilt.
+#  are rebuilt. local uncommitted changes block the git pull unless --stash
+#  is given — for a local checkout use ./install.sh --refresh instead.
 #
 #  Usage:
 #      ./update.sh                 # update now + reinstall
@@ -23,6 +25,7 @@
 #
 #  Equivalent entry points:
 #      ./install.sh --update
+#      ./install.sh --refresh       (rebuild THIS checkout, no git pull)
 #      ./proxbox-cli upgrade
 #      proxbox update              (global shim installed by install.sh)
 # =============================================================================

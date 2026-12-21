@@ -15,7 +15,7 @@ ProxBox is a **self-contained proxy client** for a Linux server. It combines:
 - **mihomo** (Clash.Meta core, bundled binary) as the proxy engine;
 - one or more **subscription sources** (base64 `ss://` lists or Clash YAML),
   downloaded by Python and cached locally;
-- **17 ready-made country/job tasks + 8 protocol configs + optional layers**:
+- **17 ready-made country/job tasks + 17 protocol configs + optional layers**:
   each task = one mixed listener (SOCKS5 + HTTP) + one SOCKS5-only listener +
   one mihomo proxy group; `proto-*` configs per protocol (DPI-resistant Reality
   included) also have their own port and ms;
@@ -27,6 +27,13 @@ ProxBox is a **self-contained proxy client** for a Linux server. It combines:
   `sources`, `px -l`, `sx -l`);
 - a **self-updater** (`./update.sh`, `./install.sh --update`,
   `proxbox-cli upgrade`) that preserves `settings.yaml`;
+- **free Shadowsocks / V2Ray discovery** (`proxbox-cli discover`, dashboard
+  panel) that probes public sources and keeps the fastest servers at or below
+  **650ms**;
+- **automatic dead / `>650ms` pruning** (`proxbox-cli prune`, also triggered
+  after refresh/run/health tests);
+- a **dashboard dead-server filter** (rows with status `dead` are hidden by
+  default, with an explicit opt-in toggle);
 - optional **Shadowsocks / any-protocol dedicated servers** owned by you;
 - **automatic source refresh** through a user cron job;
 - an isolated Python venv and zero global Python packages.
@@ -41,7 +48,7 @@ The project is designed to be **relocatable** (anchored to its own folder) and
 3. The user only edits `settings.yaml`; everything under `runtime/` is generated.
 4. The system `/etc/proxychains4.conf` is never touched (always `-f <project conf>`).
 5. Sources are refreshed automatically even when mihomo's Go TLS client cannot
-   reach Cloudflare.
+   reach the upstream subscription hosts.
 
 ### Non-goals
 
@@ -62,10 +69,12 @@ The project is designed to be **relocatable** (anchored to its own folder) and
 | Unit user | the user that installed with sudo (currently `root`) |
 | mihomo binary | `bin/mihomo` — Mihomo Meta v1.19.34 linux amd64 |
 | Controller | `127.0.0.1:9090`, secret `proxbox-change-me` |
-| Subscription | seventeen free sources in `subscriptions:` (Shadowmere, aiboboxx, ripaojiedian, peasoft, anaer, chengaopan, aliilapro, ermaozi, freefq + free HTTP/SOCKS/privoxy/burp/PAC lists) |
+| Subscription | twenty-six free sources in `subscriptions:` (Shadowmere, aiboboxx, ripaojiedian, peasoft, anaer, chengaopan, aliilapro, ermaozi, freefq, pawdroid, mahdibland-v2ray, mahdibland-ss, auto-proxy + free HTTP/SOCKS/mixed/privoxy/burp/PAC pools) |
 | Provider cache | `runtime/providers/<source>.yaml` + `proto-*.yaml` (~1400 nodes across protocols) |
-| Tasks | 17 country/job tasks (`1081–1097` / `2081–2097`) + 8 protocol configs (`1101–1108` / `2101–2108`) |
-| Layers | Tor / WARP / DNS tunnel / V2Ray (`auto`; standalone `1151–1154` / `2151–2154`, chained `+100…+400`) |
+| Tasks | 17 country/job tasks (`1081–1097` / `2081–2097`) + 17 protocol configs (`1101–1117` / `2101–2117`) |
+| Layers | Tor / DNS tunnel / V2Ray (`auto`; standalone `1151, 1153, 1154` / `2151, 2153, 2154`, chained `+100/+300/+400`) |
+| Auto-prune | dead/timed-out/`>650ms` nodes removed after refresh/run/health test (`prune.enabled: true`) |
+| Free discovery | Shadowsocks / V2Ray public sources probed over TCP, max **650ms**, default limit 12 per family |
 | Offline seeds | `seeds/providers/*.yaml` (local, git-ignored; created by `seed --export`) for `install.sh --offline` / `setup --offline` |
 | Auto-update | user cron, every 30 minutes, log `logs/autoupdate.log` |
 | Python | project-local `venv/` (Python 3.14 in this snapshot) |
@@ -95,7 +104,10 @@ Current tasks (also printed by `./proxbox-cli -h` and `./px -l`):
 Protocol configs (standalone, all `url-test`): `proto-reality` 1101/2101,
 `proto-vless` 1102/2102, `proto-hysteria2` 1103/2103, `proto-vmess` 1104/2104,
 `proto-trojan` 1105/2105, `proto-ss` 1106/2106, `proto-anytls` 1107/2107,
-`proto-tuic` 1108/2108. With a layer available, every task and protocol config
+`proto-tuic` 1108/2108, `proto-privoxy` 1109/2109, `proto-burp` 1110/2110,
+`proto-quic` 1111/2111, `proto-pac` 1112/2112, `proto-http` 1113/2113,
+`proto-socks5` 1114/2114, `proto-v2ray` 1115/2115, `proto-socks` 1116/2116,
+`proto-mixed` 1117/2117. With a layer available, every task and protocol config
 also gets a `<name>-via-<layer>` twin (see §6.5d).
 
 ---
@@ -135,6 +147,10 @@ cron (every N minutes)
            ├── refresh_sources() (rewrite provider YAML)
            ├── PUT /providers/proxies/<name>   (reload file provider)
            └── pick() for select groups        (fastest alive node)
+
+discovery / pruning (optional)
+    ├── ./proxbox-cli discover --apply -> probe <=650ms SS/V2Ray -> discovered: block
+    └── ./proxbox-cli prune            -> remove dead/>650ms -> rebuild proto-* + reload
 ```
 
 Key property: **listeners are bound directly to a proxy group** via
@@ -173,7 +189,9 @@ proxbox/
 │   ├── configgen.py           ← settings -> mihomo config, proxychains, aliases, tsv
 │   ├── fetcher.py             ← download/parse/cache sources + proto-* providers
 │   ├── protocols.py           ← share-link parsers (ss/vmess/vless/reality/…)
-│   ├── warp.py                ← free WARP: wgcf profile + warp-plus process
+│   ├── fastest.py             ← fastest-server policy, 650ms hard cap, ranking
+│   ├── discovery.py           ← free Shadowsocks/V2Ray discovery + managed discovered: writer
+│   ├── prune.py               ← automatic dead/timed-out/>650ms pruning
 │   ├── controller.py          ← mihomo REST API client
 │   ├── views.py               ← shared config view: current node + latency (ms)
 │   ├── updater.py             ← self-update engine (git pull + reinstall)
@@ -200,7 +218,7 @@ proxbox/
 │   ├── fastest.txt / fastest.yaml  ← fastest servers, lowest ms first
 │   ├── tasks.tsv
 │   ├── aliases.sh
-│   ├── warp/                   ← wgcf profile / warp-plus state
+│   ├── discovered/             ← discovery state/results
 │   ├── layers/                 ← layer process logs + pid files
 │   ├── proxbox.service        ← generated unit copy (if installed as root)
 │   ├── mihomo.pid             ← background mode only
@@ -342,14 +360,14 @@ validates. Missing optional keys fall back to defaults.
 |---|---|---|---|
 | `url` | str | `https://shadowmere.xyz/api/b64sub/` | source URL; base64 `ss://` list **or** Clash YAML |
 | `mirror_url` | str | `https://old.shadowmere.akiel.dev/api/b64sub` | fallback tried by `fetch_source` / `list-sources` / `doctor` |
-| `user_agent` | str | Chrome 126 UA | sent as UA; Cloudflare returns 403 without a browser-like UA |
+| `user_agent` | str | Chrome 126 UA | sent as UA; some public endpoints return 403 without a browser-like UA |
 | `interval_seconds` | int | `1800` | refresh period; used by the cron step (see §9) |
 | `exclude_filter` | str | `""` (settings file uses `(?i)iran\|tehran`) | regex; matching node names are dropped |
 
-Important: the trailing slash in the current URL avoids a Cloudflare 301
-redirect and made downloads more reliable.
+Important: the trailing slash in the current URL avoids an upstream 301
+redirect and makes downloads more reliable.
 
-### 6.2 `subscriptions:` (multi-source mode, optional)
+### 6.2 `subscriptions:` (many-source mode, optional)
 
 When non-empty, **this list replaces `subscription:` as the source list**.
 `subscription:` is still used to supply default `mirror_url`, `user_agent`,
@@ -405,10 +423,36 @@ repairs dead or much slower nodes.
 | `lazy` | bool | `false` | `false` = re-test every interval, not only on first use |
 | `stale_after_seconds` | int | `600` | a latency older than this is treated as unknown and re-tested |
 | `top_n` | int | `15` | servers kept in `runtime/fastest.txt` and `runtime/fastest.yaml` |
-| `max_delay_ms` | int | `0` | ignore servers slower than this; 0 = no limit |
+| `max_delay_ms` | int | `650` | ignore servers slower than this; values above 650 are clamped to the hard **650ms** ceiling |
 | `replace_slower` | bool | `true` | replace a live but much slower node in `select` groups |
 | `slower_margin_ms` | int | `50` | minimum improvement before replacing a live node |
 | `watchdog_minutes` | int | `2` | cron interval for dead/slow replacement |
+
+### 6.4b `prune:` and `discovery:` — automatic cleanup and free discovery
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `prune.enabled` | bool | `true` | remove confirmed dead/timed-out/`>650ms` nodes from provider caches |
+| `prune.after_refresh` / `after_run` / `after_test` | bool | `true` | run pruning automatically after source refresh, command runs, or health tests |
+| `prune.min_failures` | int | `1` | timeout history entries required before deleting a node |
+| `prune.max_remove_percent` | int | `0` | optional per-source safety cap (`0` = no cap) |
+| `prune.max_delay_ms` | int | `650` | remove measured nodes slower than this; hard-capped at **650ms** |
+| `discovery.enabled` | bool | `true` | enable free Shadowsocks / V2Ray discovery |
+| `discovery.max_ms` | int | `650` | maximum accepted TCP latency; hard ceiling **650ms** (lower allowed) |
+| `discovery.limit` | int | `12` | maximum accepted servers per family |
+| `discovery.timeout` / `workers` | float/int | `2.0` / `16` | TCP probe timeout (seconds) and concurrent probes |
+| `discovery.shadowsocks_sources` | list | public URLs / `ss://` links | Sources scanned for Shadowsocks servers |
+| `discovery.v2ray_sources` | list | public URLs / V2Ray share links | Sources scanned for V2Ray-family (`vless`/`vmess`) servers |
+| `discovered.shadowsocks` / `discovered.v2ray` | list | `[]` | Managed block written by `discover --apply`; merged into `static_proxies` at load time |
+
+Discovery fetches the configured URLs or share links, parses candidates,
+TCP-probes each endpoint, keeps reachable servers at or below `max_ms`, and
+retains the fastest `limit` entries per family. `--apply` writes full mihomo
+proxy dictionaries into the managed `discovered:` block without touching other
+comments in `settings.yaml`; `load_settings` merges them into `static_proxies`,
+strips discovery metadata (`latency_ms`, `source`, `free`, ...) and deduplicates
+endpoints. Failed downloads retain previously applied entries, and a partial
+run (for example only `--kind v2ray`) keeps the other section intact.
 
 ### 6.5 `tasks:` — the core
 
@@ -464,9 +508,9 @@ Then:
 
 ### 6.5b `protocols:` — per-protocol providers and standalone configs
 
-Every downloaded source is parsed into `ss`, `vmess`, `vless`, `trojan`,
-`hysteria2`, `tuic`, `anytls`, `socks5`, `http`, `privoxy`, `burp`, `quic`
-and `pac`, then aggregated per protocol into
+Every downloaded source is parsed into `ss`, `vmess`, `vless`, `v2ray`,
+`trojan`, `hysteria2`, `tuic`, `anytls`, `socks5`, `socks`, `mixed`, `http`,
+`privoxy`, `burp`, `quic` and `pac`, then aggregated per protocol into
 `runtime/providers/proto-<name>.yaml`. VLESS nodes with `reality-opts`
 (public key) are also copied into `proto-reality.yaml`. `quic` is derived from
 Hysteria2/TUIC and VLESS/VMess `type=quic`; `privoxy`/`burp` are HTTP-wire
@@ -478,11 +522,12 @@ proxies kept under their own source label; `pac` nodes come from
 |---|---|---|---|
 | `enabled` | list | all supported | protocols aggregated into `proto-*.yaml` |
 | `max_per_provider` | int | `400` | node cap per protocol provider |
-| `standalone` | list | reality/vless/hysteria2/vmess/trojan/ss/anytls/tuic/privoxy/burp/quic/pac/http/socks5 | one local config per protocol |
+| `standalone` | list | reality/vless/hysteria2/vmess/trojan/ss/anytls/tuic/privoxy/burp/quic/pac/http/socks5/v2ray/socks/mixed | one local config per protocol |
 
 Each `standalone` entry is `{name, protocol, port, socks_port, strategy}`.
-Default ports are 1101–1114 (mixed) and 2101–2114 (SOCKS5). `reality` is never
-requested from a source; it is derived from VLESS nodes.
+Default ports are 1101–1117 (mixed) and 2101–2117 (SOCKS5). `reality` is never
+requested from a source; it is derived from VLESS nodes. `v2ray` covers the
+VLESS/VMess family; `socks`/`mixed` label SOCKS5 and mixed HTTP+SOCKS pools.
 
 Tasks can consume a protocol directly:
 
@@ -504,14 +549,19 @@ class in `fastest`, `configs`, `px`/`sx` and the wrappers.
 Django dashboard:
 
 - every protocol/provider with node count, alive count and fastest ms;
-- every server sorted by latency, lowest ms first (dead/unknown last);
+- every live server sorted by latency, lowest ms first; rows with status
+  `dead` are hidden by default (opt in with the **Show dead servers** checkbox,
+  `include_dead=1` or `show_dead=true`; unknown/untested servers stay visible);
 - the task **ID**, protocol and exact `./px ID`, `./sx ID` and
   `proxychains4 -f runtime/proxychains/<name>.conf` commands;
 - a refresh button that targets **all protocols** or **one protocol**; it
   downloads only the relevant sources, rebuilds `proto-*.yaml`, regenerates the
   runtime config, reloads mihomo, health-checks the chosen providers and
   refreshes the fastest ranking. The job runs in a background thread and the
-  browser polls `/api/refresh/status`.
+  browser polls `/api/refresh/status`;
+- prune and free-discovery panels with status, **Prune now / Dry run / Health
+  check** and **Discover & apply / Probe only** buttons backed by
+  `/api/prune`, `/api/discovery` and `/api/discovery/status`.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -519,44 +569,44 @@ Django dashboard:
 | `web.port` | `8009` | TCP port; valid range is 1–65535 (80009 is not a valid port) |
 | `web.secret` | dev value | reserved for a TLS reverse proxy |
 
-API: `GET /api/servers[?protocol=x]`, `POST /api/refresh` (JSON
-`{"protocol":"all"}`), `GET /api/refresh/status?job=ID`, `GET /healthz`.
+API: `GET /api/servers[?protocol=x&include_dead=1]`, `POST /api/refresh`
+(JSON `{"protocol":"all"}`), `GET /api/refresh/status?job=ID`,
+`GET|POST /api/prune`, `GET|POST /api/discovery`,
+`GET /api/discovery/status`, `GET /healthz`. The `/api/servers` response
+includes `total_servers`, `all_servers`, `hidden_dead`, `include_dead`,
+`prune` and `discovery` status.
 
 ### 6.5d `layers:` and `chain_layers:` — free external transports
 
-Four optional local transports: Tor, Cloudflare WARP, a DNS tunnel and a local
-V2Ray/Xray SOCKS inbound. Each can be used standalone and chained to every
-config.
+Three optional local transports: Tor, a DNS tunnel and a local V2Ray/Xray
+SOCKS inbound. Each can be used standalone and chained to every config.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `layers.<name>.enabled` | bool/str | `auto` | `true`, `false` or `auto` (auto = port open now) |
-| `layers.<name>.kind` | str | `socks5` | `socks5`, `wireguard`, `auto`, `protocol` |
-| `layers.<name>.server` / `port` | str/int | 127.0.0.1:9050/40000/7300/10808 | local SOCKS endpoint |
-| `layers.<name>.listen_port` | int | 1151–1154 | standalone mixed listener for the layer |
-| `layers.<name>.socks_port` | int | 2151–2154 | standalone SOCKS5 listener |
-| `layers.<name>.port_offset` | int | 100/200/300/400 | combined config port = task.port + offset |
+| `layers.<name>.kind` | str | `socks5` | `socks5`, `auto`, `protocol` |
+| `layers.<name>.server` / `port` | str/int | 127.0.0.1:9050/7300/10808 | local SOCKS endpoint |
+| `layers.<name>.listen_port` | int | 1151, 1153, 1154 | standalone mixed listener for the layer |
+| `layers.<name>.socks_port` | int | 2151, 2153, 2154 | standalone SOCKS5 listener |
+| `layers.<name>.port_offset` | int | 100/300/400 | combined config port = task.port + offset |
 | `layers.<name>.chain` | list | `[]` | `all` or task names that should be chained through it |
 | `layers.<name>.start_command` / `stop_command` | str | `""` | optional process managed by `layers --start/--stop` |
-| `chain_layers` | list | `[tor, warp, dnstunnel, v2ray]` | layers attached to every task when available |
+| `chain_layers` | list | `[tor, dnstunnel, v2ray]` | layers attached to every task when available |
 
 Semantics:
 
-- `enabled: auto` resolves at `load_settings` time (port probe, or a wgcf
-  profile for `kind: wireguard`). A layer that is unavailable is skipped, not
-  fatal, so the shipped defaults work on a machine with no Tor/WARP installed.
+- `enabled: auto` resolves at `load_settings` time via a port probe. A layer
+  that is unavailable is skipped, not fatal, so the shipped defaults work on a
+  machine with no Tor/DNS-tunnel/V2Ray service installed.
 - Combined configs are named `<task>-via-<layer>` and get their own ports.
 - mihomo forbids `dialer-proxy` on a **group**, so ProxBox generates a
   companion provider `<provider>__<layer>` pointing at the same node file with
   `dialer-proxy: layer-<name>`. The combined group uses only those providers.
   This is validated with `mihomo -t` and real exit-IP tests.
-- WARP supports both native mihomo WireGuard (free wgcf profile,
-  `./proxbox-cli warp --setup`) and a local `warp-plus` SOCKS bridge.
 
 ```bash
 ./proxbox-cli layers                 # endpoints, open/closed, ms, chained count
 ./proxbox-cli layers --start tor     # run layers.tor.start_command
-./proxbox-cli warp --setup           # register free WARP + write WireGuard profile
 ./proxbox-cli selftest               # test sources, protocols, layers, exit IPs
 ```
 
@@ -668,7 +718,7 @@ node for that task.
 
 ### Download path (why not mihomo HTTP?)
 
-mihomo's Go TLS client intermittently failed behind Cloudflare on this host
+mihomo's Go TLS client intermittently failed behind the upstream CDN on this host
 (`TLS handshake timeout`), while Python/curl worked. Therefore:
 
 - `fetcher.refresh_sources()` downloads each source using `urllib` with the
@@ -842,9 +892,10 @@ table and the complete settings reference). Per-command details:
 | `maintain` (`watchdog`) | `[--refresh] [--all] [--dry-run] [--quiet] [--json]` | enforce the fastest policy now: replace dead select nodes, re-test dead url-test/fallback groups |
 | `update` | `[--quiet] [--offline]` | refresh sources, reload providers, re-pick fastest alive nodes; `--offline` reloads cache only |
 | `protocols` | `[--test] [--json]` | per-protocol node count + fastest measured node/ms |
-| `web` | `[--host H] [--port N]` | Django dashboard: all protocols/servers + ms (lowest first), refresh all/one protocol, task IDs for `./px`/`./sx`/proxychains4 |
-| `layers` | `[--json] [--test] [--start NAME] [--stop NAME]` | Tor/WARP/DNS/V2Ray endpoints, open ports, ms, chained configs |
-| `warp` | `[--setup] [--force] [--start] [--stop] [--show] [--test]` | free Cloudflare WARP: wgcf WireGuard profile or warp-plus SOCKS |
+| `web` | `[--host H] [--port N]` | Django dashboard: live protocols/servers + ms (lowest first), dead servers hidden by default, refresh/prune/discover controls, task IDs |
+| `prune` | `[--dry-run] [--healthcheck] [--no-reload] [--no-artifacts] [--timeout S] [--json]` | remove confirmed dead/timed-out/`>650ms` nodes from provider caches and rebuild artifacts |
+| `discover` (`discovery`) | `[--apply] [--dry-run] [--status] [--kind KIND] [--max-ms N] [--limit N] [--timeout S] [--workers N] [--json]` | probe free Shadowsocks/V2Ray sources (`<=650ms`) and optionally save them to `discovered:` |
+| `layers` | `[--json] [--test] [--start NAME] [--stop NAME]` | Tor/DNS tunnel/V2Ray endpoints, open ports, ms, chained configs |
 | `selftest` | `[--quick] [--json] [--limit N]` | sources + protocols + layers + exit IP/ms of every config |
 | `seed` | `[--export] [--restore] [--limit N]` | export/restore `seeds/providers/*.yaml` for offline installs |
 | `upgrade` (`self-update`) | `[--check] [--force] [--stash] [--ref R] [--no-install] [--no-fetch] [--json]` | update ProxBox itself (git pull + reinstall), preserving settings |
@@ -984,6 +1035,18 @@ Absolute anchors derived from `__file__`:
 
 Add a new generated file here first, then use it in `configgen.py`.
 
+### `discovery.py` / `prune.py` / `fastest.py`
+
+- `discovery.status(settings)`, `run_discovery(settings, ...)`,
+  `discover_section(...)`, `apply_discovery(result, settings_path=None)` —
+  free Shadowsocks/V2Ray discovery, TCP probing, 650ms cap, and comment-safe
+  managed `discovered:` block updates.
+- `prune.run_prune(settings, controller, ...)`, `summary_text(stats)` —
+  remove confirmed dead/timed-out/`>650ms` nodes, rebuild protocol providers,
+  runtime configs and fastest artifacts, reload mihomo.
+- `fastest` — hard 650ms latency ceiling, fastest-node ranking and repair
+  policy shared by `fastest`, `maintain`, `prune` and config generation.
+
 ### `settings.py`
 
 - `DEFAULTS` — complete defaults.
@@ -994,7 +1057,9 @@ Add a new generated file here first, then use it in `configgen.py`.
 
 ### `configgen.py`
 
-- `build_static_proxies(s)` — merges `static_proxies` + `shadowsocks`.
+- `build_static_proxies(s)` — merges `static_proxies` + `shadowsocks` +
+  merged `discovered.shadowsocks`/`discovered.v2ray` entries (metadata stripped,
+  endpoints deduplicated).
 - `build_mihomo_config(s)` — produces the mihomo dict.
 - `_write_aliases(s)` — `runtime/aliases.sh` + `bin/aliases/pxN,sxN`.
 - `_write_tasks_tsv(s)` — task table.
@@ -1189,6 +1254,9 @@ that function if you need different tuning.
 ./proxbox-cli doctor
 ./proxbox-cli sources
 ./proxbox-cli autoupdate
+./proxbox-cli layers
+./proxbox-cli prune --dry-run
+./proxbox-cli discover --status
 ./px 1 curl -s https://api.ipify.org
 ./sx 1 curl -s https://api.ipify.org
 ```
@@ -1202,7 +1270,7 @@ that function if you need different tuning.
 | all tests FAILED | the server may be blocked for public nodes; change filters, or use `static_proxies` |
 | a `select` task fails with TLS EOF / timeout | its chosen node died: `./proxbox-cli pick <task>` |
 | `test` shows a few FAILED | normal for free nodes; retry; url-test rotates after health checks |
-| provider has 0 nodes | `./proxbox-cli update`; if download fails, old cache is kept; check network/Cloudflare |
+| provider has 0 nodes | `./proxbox-cli update`; if download fails, old cache is kept; check network/upstream host |
 | `doctor`: subscription unreachable | check `subscription.url`/`user_agent`; try `list-sources` |
 | provider reload fails (`503`, timeout) | `update` falls back to a full config reload; check `journalctl` |
 | `sx`: unknown task | `./px -l` / `./sx -l`; run `setup` after editing tasks |
@@ -1211,6 +1279,9 @@ that function if you need different tuning.
 | autoupdate not running | `./proxbox-cli autoupdate`; `logs/autoupdate.log`; cron active? |
 | static Go tool ignores proxy | use `sx` or the tool's native `--proxy` |
 | UDP-based app fails | proxychains has no UDP; use native SOCKS5 via `sx` |
+| dead servers hidden in dashboard | intended default; tick **Show dead servers** or request `/api/servers?include_dead=1` |
+| discovery source fails | previous applied entries are kept; inspect `./proxbox-cli discover --status` or `--json` source errors |
+| latency never exceeds 650ms | hard policy; `fastest.max_delay_ms`, `prune.max_delay_ms` and `discovery.max_ms` are clamped to 650ms |
 
 ### Logs
 
@@ -1294,8 +1365,16 @@ source ./aliases.sh && px5 curl -s https://api.ipify.org
 curl --socks5-hostname 127.0.0.1:2085 https://api.ipify.org
 curl -x http://127.0.0.1:1085 https://api.ipify.org
 
+# free discovery + pruning + dead filter
+./proxbox-cli discover --status
+./proxbox-cli discover --apply          # probe free SS/V2Ray <=650ms and save
+./proxbox-cli discover --kind v2ray --apply
+./proxbox-cli prune --dry-run
+./proxbox-cli prune
+./proxbox-cli web                       # dead rows hidden; toggle Show dead servers
+
 # extend
-#   edit settings.yaml -> tasks / subscriptions / shadowsocks / static_proxies
+#   edit settings.yaml -> tasks / subscriptions / shadowsocks / static_proxies / discovery
 #   ./proxbox-cli setup && ./proxbox-cli restart
 ```
 

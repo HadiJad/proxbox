@@ -2,7 +2,9 @@
 
 The latency numbers come from mihomo itself (the same health history that
 `url-test` uses), so `proxbox-cli fastest`, the generated groups and the
-watchdog all agree on what "fastest" means: **lowest delay in ms**.
+watchdog all agree on what "fastest" means: **lowest delay in ms**, with a
+hard prohibition on dead nodes and any node slower than **650ms** (a lower
+limit may be configured via ``fastest.max_delay_ms``).
 
 Public entry points:
 
@@ -23,6 +25,20 @@ from . import views
 from .controller import Controller, ControllerError
 from .paths import FASTEST_TXT, FASTEST_YAML, PROVIDERS_DIR, RUNTIME_DIR
 from .settings import protocol_provider_names, subscription_sources
+
+# Hard ceiling: nodes above this latency are never usable/advertised/selected.
+HARD_MAX_DELAY_MS = 650
+
+
+def effective_max_delay(max_delay_ms, *, default: int = HARD_MAX_DELAY_MS) -> int:
+    """Return an effective latency cap that can never exceed 650ms."""
+    try:
+        value = int(max_delay_ms)
+    except (TypeError, ValueError):
+        value = default
+    if value <= 0 or value > HARD_MAX_DELAY_MS:
+        return HARD_MAX_DELAY_MS
+    return value
 
 
 def controller_from_settings(s: dict) -> Controller:
@@ -72,15 +88,19 @@ def collect_nodes(
     refresh: bool = False,
     timeout: int = 90,
     stale_after: int = 0,
+    max_delay_ms: int | None = None,
 ) -> list[dict]:
     """Return one dict per provider node, sorted fastest-alive first.
 
     Each item: {name, provider, delay, alive, type}.  ``alive`` requires a
-    positive measured delay, so a node without history is treated as unknown
-    (and sorts after the measured ones) instead of being advertised as fast.
+    positive measured delay at or below ``max_delay_ms`` (capped hard at
+    650ms), so a dead, untested or over-650ms node is never alive/usable.
     ``stale_after`` (seconds) marks a node whose newest latency is too old as
     not-alive, so the watchdog re-tests it.
     """
+    limit = effective_max_delay(
+        HARD_MAX_DELAY_MS if max_delay_ms is None else max_delay_ms
+    )
     if refresh:
         refresh_latency(c, timeout)
 
@@ -108,7 +128,7 @@ def collect_nodes(
                 continue
             seen.add((prov["name"], name))
             delay, stamp = _latest_delay(p)
-            alive = bool(p.get("alive")) and delay > 0
+            alive = bool(p.get("alive")) and 0 < delay <= limit
             if alive and stale_after > 0:
                 age = _age_seconds(stamp)
                 if age is not None and age > stale_after:
@@ -119,6 +139,7 @@ def collect_nodes(
                     "provider": prov["name"],
                     "delay": delay,
                     "alive": alive,
+                    "slow": delay > limit,
                     "type": p.get("type") or "?",
                 }
             )
@@ -170,7 +191,13 @@ def write_fastest(nodes: list[dict], s: dict, limit: int | None = None) -> tuple
     """
     if limit is None:
         limit = int(s.get("fastest", {}).get("top_n", 15))
-    alive = [n for n in nodes if n["alive"]]
+    max_delay = effective_max_delay(
+        (s.get("fastest") or {}).get("max_delay_ms", HARD_MAX_DELAY_MS)
+    )
+    alive = [
+        n for n in nodes
+        if n.get("alive") and 0 < int(n.get("delay") or 0) <= max_delay
+    ]
     # provider-aware ranking can contain the same node name through a direct
     # provider and through a chained provider; keep the fastest occurrence.
     unique: list[dict] = []
@@ -186,7 +213,8 @@ def write_fastest(nodes: list[dict], s: dict, limit: int | None = None) -> tuple
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     txt = [
         f"# ProxBox fastest servers — generated {stamp}",
-        f"# {len(alive)} alive / {len(nodes)} total; lowest delay (ms) first",
+        f"# {len(alive)} alive / {len(nodes)} total; lowest delay (ms) first; "
+        f"hard cutoff {max_delay}ms (dead/slow never used)",
         f"# {'rank':>4}  {'ms':>6}  {'status':<7}  {'provider':<12}  node",
     ]
     for rank, n in enumerate(top, 1):
@@ -236,20 +264,27 @@ def _best_for(
     max_delay: int,
     allowed_providers: set[str] | None = None,
 ) -> dict | None:
-    """Fastest alive node that belongs to the group and matches its filter."""
+    """Fastest alive node that belongs to the group and matches its filter.
+
+    Nodes with no positive delay or above the effective cutoff (hard-capped
+    at 650ms) are never returned, including when no node fits the limit.
+    """
+    cap = effective_max_delay(max_delay if max_delay and max_delay > 0 else HARD_MAX_DELAY_MS)
     alive = [
         n
         for n in nodes
-        if n["alive"]
+        if n.get("alive")
+        and 0 < int(n.get("delay") or 0) <= cap
         and (not allowed or n["name"] in allowed)
         and (not allowed_providers or n["provider"] in allowed_providers)
         and matches_task(task, n["name"])
     ]
-    if max_delay > 0:
-        limited = [n for n in alive if n["delay"] <= max_delay]
-        if limited:
-            return limited[0]
-    return alive[0] if alive else None
+    if not alive:
+        return None
+    # Node dicts are expected to be sorted fastest-first; keep deterministic
+    # even if a caller passes an arbitrary order.
+    alive.sort(key=lambda n: (int(n.get("delay") or 0), str(n.get("name") or "").lower()))
+    return alive[0]
 
 
 def switch_node(c: Controller, task: dict, node: str) -> None:
@@ -299,7 +334,7 @@ def maintain(
     to its fastest node even when the current one is still alive.
     """
     fast = s.get("fastest") or {}
-    max_delay = int(fast.get("max_delay_ms", 0))
+    max_delay = effective_max_delay(fast.get("max_delay_ms", HARD_MAX_DELAY_MS))
     margin = int(fast.get("slower_margin_ms", 50))
     replace_slower = bool(fast.get("replace_slower", True))
     url = s["general"]["health_check_url"]
@@ -309,7 +344,12 @@ def maintain(
     nodes: list[dict] = []
     stale_after = int(fast.get("stale_after_seconds", 0))
     while True:
-        nodes = collect_nodes(c, refresh=refresh, stale_after=stale_after)
+        nodes = collect_nodes(
+            c,
+            refresh=refresh,
+            stale_after=stale_after,
+            max_delay_ms=max_delay,
+        )
         if nodes or time.time() >= deadline:
             break
         time.sleep(2)
@@ -363,7 +403,7 @@ def maintain(
             except ControllerError:
                 probe = -1  # unknown -> do not churn
             if probe >= 0:
-                cur_delay, cur_alive = probe, probe > 0
+                cur_delay, cur_alive = probe, 0 < probe <= max_delay
             else:
                 cur_alive = True
 

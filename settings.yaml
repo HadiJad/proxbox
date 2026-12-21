@@ -7,13 +7,13 @@
 #  This file is the ONLY file you normally edit. Everything else under
 #  runtime/ is generated automatically from it.
 #
-#  چند منبع رایگان + چند پروتکل + لایه‌های Tor/WARP/DNS/V2Ray
+#  چند منبع رایگان + چند پروتکل + لایه‌های Tor/DNS/V2Ray
 #  همه‌ی گره‌ها رایگان‌اند؛ ms هر گره/کانفیگ با `configs` و `fastest` دیده می‌شود.
 # =====================================================================
 
 subscription:
   # Default single-source block (used only when `subscriptions:` is empty).
-  # The active configuration below uses the multi-source list instead.
+  # The active configuration below uses the many-source list instead.
   url: "https://shadowmere.xyz/api/b64sub/"
   mirror_url: "https://old.shadowmere.akiel.dev/api/b64sub"
   user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
@@ -38,7 +38,7 @@ subscriptions:
     mirror_url: "https://old.shadowmere.akiel.dev/api/b64sub"
     interval_seconds: 1800
     exclude_filter: "(?i)iran|tehran"
-    protocols: [ss]
+    protocols: [ss, vless, vmess, v2ray, socks5, socks, mixed]
     max_nodes: 120
 
   - name: aiboboxx
@@ -104,6 +104,39 @@ subscriptions:
     exclude_filter: "(?i)iran|tehran"
     protocols: [vmess, ss]
     max_nodes: 50
+
+  # ---- additional free Shadowsocks / V2Ray subscriptions ----------------
+  - name: pawdroid
+    url: "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub"
+    mirror_url: "https://cdn.jsdelivr.net/gh/Pawdroid/Free-servers@main/sub"
+    interval_seconds: 1800
+    exclude_filter: "(?i)iran|tehran"
+    protocols: [ss, vmess, vless, v2ray, trojan, hysteria2]
+    max_nodes: 150
+
+  - name: mahdibland-v2ray
+    url: "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/Eternity.txt"
+    mirror_url: "https://cdn.jsdelivr.net/gh/mahdibland/V2RayAggregator@master/Eternity.txt"
+    interval_seconds: 1800
+    exclude_filter: "(?i)iran|tehran"
+    protocols: [ss, vmess, vless, v2ray, trojan, hysteria2, anytls]
+    max_nodes: 200
+
+  - name: mahdibland-ss
+    url: "https://raw.githubusercontent.com/mahdibland/SSAggregator/master/sub/sub_merge.txt"
+    mirror_url: "https://cdn.jsdelivr.net/gh/mahdibland/SSAggregator@master/sub/sub_merge.txt"
+    interval_seconds: 1800
+    exclude_filter: "(?i)iran|tehran"
+    protocols: [ss, vmess, vless, v2ray, trojan]
+    max_nodes: 200
+
+  - name: auto-proxy
+    url: "https://raw.githubusercontent.com/w1770946466/Auto_proxy/main/Long_term_subscription_num"
+    mirror_url: "https://cdn.jsdelivr.net/gh/w1770946466/Auto_proxy@main/Long_term_subscription_num"
+    interval_seconds: 3600
+    exclude_filter: "(?i)iran|tehran"
+    protocols: [ss, vmess, vless, v2ray, trojan]
+    max_nodes: 150
 
   # ---- free privoxy / burp / HTTP / SOCKS / PAC / plain lists -------------
   # The proxifly list contains explicit http://, socks4://, socks5:// and
@@ -186,6 +219,59 @@ subscriptions:
     protocols: [pac]
     max_nodes: 120
 
+  # ---- free V2Ray / SOCKS / mixed pools --------------------------------
+  # Verified free sources requested by the project: Shadowmere above,
+  # roosterkid/openproxylist V2RAY_RAW (VMess/VLESS share links), proxifly /
+  # TheSpeedX / monosans SOCKS5 pools, and hproxy's mixed HTTP+SOCKS list.
+  # `v2ray` is an additive family label (expands to vless/vmess/reality);
+  # `socks` labels SOCKS5 pools; `mixed` labels HTTP+SOCKS5 mixed listeners
+  # and is parsed as mihomo's SOCKS5 wire type with the `mixed` label.
+  - name: roosterkid-v2ray
+    url: "https://raw.githubusercontent.com/roosterkid/openproxylist/main/V2RAY_RAW.txt"
+    mirror_url: "https://cdn.jsdelivr.net/gh/roosterkid/openproxylist@main/V2RAY_RAW.txt"
+    interval_seconds: 1800
+    exclude_filter: "(?i)iran|tehran"
+    protocols: [v2ray, vmess, vless]
+    max_nodes: 150
+
+  - name: proxifly-socks5
+    url: "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks5/data.txt"
+    mirror_url: "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt"
+    interval_seconds: 1800
+    exclude_filter: "(?i)iran|tehran"
+    protocols: [socks5, socks]
+    max_nodes: 120
+
+  - name: thespeedx-socks5
+    url: "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt"
+    mirror_url: "https://cdn.jsdelivr.net/gh/TheSpeedX/PROXY-List@master/socks5.txt"
+    interval_seconds: 1800
+    exclude_filter: ""
+    protocols: [socks5, socks]
+    default_protocol: socks
+    label: socks
+    max_nodes: 120
+
+  - name: monosans-socks5
+    url: "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt"
+    mirror_url: "https://cdn.jsdelivr.net/gh/monosans/proxy-list@main/proxies/socks5.txt"
+    interval_seconds: 1800
+    exclude_filter: ""
+    protocols: [socks5, socks]
+    default_protocol: socks
+    label: socks
+    max_nodes: 100
+
+  - name: hproxy-mixed
+    url: "https://raw.githubusercontent.com/hproxy-com/free-proxy-list/main/live.txt"
+    mirror_url: "https://cdn.jsdelivr.net/gh/hproxy-com/free-proxy-list@main/live.txt"
+    interval_seconds: 1800
+    exclude_filter: ""
+    protocols: [mixed]
+    default_protocol: mixed
+    label: mixed
+    max_nodes: 120
+
 general:
   # Bind all proxy ports on every interface: the server IP AND 127.0.0.1.
   # Use "127.0.0.1" if you want local-only access.
@@ -218,10 +304,57 @@ fastest:
   lazy: false                      # false = url-test re-tests every interval
   stale_after_seconds: 600         # re-test nodes without fresh latency after 10m
   top_n: 15                        # servers kept in runtime/fastest.*
-  max_delay_ms: 0                  # ignore nodes slower than this (0 = no limit)
+  max_delay_ms: 650                # hard cutoff: never use nodes above 650ms (lower allowed)
   replace_slower: true             # replace a live but much slower select node
   slower_margin_ms: 50             # replace only if the best is 50ms+ faster
   watchdog_minutes: 2              # cron: check/replace dead nodes every 2 min
+
+# ---------------------------------------------------------------------
+#  AUTOMATIC PRUNING — حذف خودکار سرورهای مرده/تایم‌اوت‌شده
+#  After refresh/run/health-test: nodes whose mihomo health history proves
+#  timeout (delay <= 0, at least min_failures failures) are removed from the
+#  source provider cache; untested nodes are kept. Per-protocol providers,
+#  mihomo config and fastest artifacts are rebuilt automatically.
+# ---------------------------------------------------------------------
+prune:
+  enabled: true
+  after_refresh: true
+  after_run: true
+  after_test: true
+  min_failures: 1
+  max_remove_percent: 0            # 0 = no cap; else cap removed nodes per source
+  max_delay_ms: 650                # also remove measured nodes slower than 650ms (hard cap)
+
+# ---------------------------------------------------------------------
+#  FREE LOW-MS DISCOVERY — کشف خودکار سرورهای رایگان Shadowsocks / V2Ray
+#  Fetches the public subscription URLs (or individual share links) below,
+#  parses Shadowsocks / V2Ray family servers, TCP-probes each candidate,
+#  keeps reachable servers at or below max_ms (hard cap 650ms), and with
+#  `./proxbox-cli discover --apply` or the dashboard button writes them into
+#  the managed `discovered:` block of settings.yaml.
+# ---------------------------------------------------------------------
+discovery:
+  enabled: true
+  max_ms: 650                       # hard ceiling: 650ms (lower allowed)
+  limit: 12                         # max accepted servers per family
+  timeout: 2.0                      # TCP probe timeout (seconds)
+  workers: 16                       # concurrent probes
+  shadowsocks_sources:
+    - "https://raw.githubusercontent.com/mahdibland/SSAggregator/master/sub/sub_merge.txt"
+    - "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub"
+    - "https://raw.githubusercontent.com/freefq/free/master/v2"
+    - "https://raw.githubusercontent.com/ripaojiedian/freenode/main/sub"
+    - "https://raw.githubusercontent.com/w1770946466/Auto_proxy/main/Long_term_subscription_num"
+    - "https://raw.githubusercontent.com/aiboboxx/v2rayfree/main/sub"
+  v2ray_sources:
+    - "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/Eternity.txt"
+    - "https://raw.githubusercontent.com/roosterkid/openproxylist/main/V2RAY_RAW.txt"
+    - "https://raw.githubusercontent.com/freefq/free/master/v2"
+    - "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt"
+    - "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/v2ray.txt"
+    - "https://raw.githubusercontent.com/aiboboxx/v2rayfree/main/sub"
+    - "https://raw.githubusercontent.com/ripaojiedian/freenode/main/sub"
+    - "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub"
 
 # ---------------------------------------------------------------------
 #  PROTOCOLS — پروتکل‌های رایگان (هر کدام یک کانفیگ مستقل + provider جدا)
@@ -229,7 +362,7 @@ fastest:
 #  standalone = کانفیگ‌های مستقل با پورت مخصوص خودشان.
 # ---------------------------------------------------------------------
 protocols:
-  enabled: [ss, vmess, vless, trojan, hysteria2, tuic, anytls, socks5, http, privoxy, burp, quic, pac]
+  enabled: [ss, vmess, vless, v2ray, trojan, hysteria2, tuic, anytls, socks5, socks, mixed, http, privoxy, burp, quic, pac]
   max_per_provider: 400
   standalone:
     - {name: proto-reality,    protocol: reality,    port: 1101, socks_port: 2101, strategy: url-test}
@@ -246,6 +379,9 @@ protocols:
     - {name: proto-pac,        protocol: pac,        port: 1112, socks_port: 2112, strategy: url-test}
     - {name: proto-http,       protocol: http,       port: 1113, socks_port: 2113, strategy: url-test}
     - {name: proto-socks5,     protocol: socks5,     port: 1114, socks_port: 2114, strategy: url-test}
+    - {name: proto-v2ray,      protocol: v2ray,      port: 1115, socks_port: 2115, strategy: url-test}
+    - {name: proto-socks,      protocol: socks,      port: 1116, socks_port: 2116, strategy: url-test}
+    - {name: proto-mixed,      protocol: mixed,      port: 1117, socks_port: 2117, strategy: url-test}
 
 # ---------------------------------------------------------------------
 #  LAYERS — لایه‌های انتقال خارجی (اختیاری، رایگان)
@@ -254,7 +390,6 @@ protocols:
 #  زنجیر شود (chain_layers) یا فقط به یک کانفیگ (tasks[].chain).
 #
 #  Tor      : sudo apt install tor            (127.0.0.1:9050)
-#  WARP     : ./proxbox-cli warp --setup      (WireGuard) یا warp-plus روی :40000
 #  DNS tun  : dnstt-client / slipstream SOCKS روی 127.0.0.1:7300
 #  V2Ray    : xray/v2ray inbound socks روی 127.0.0.1:10808
 # ---------------------------------------------------------------------
@@ -269,18 +404,6 @@ layers:
     port_offset: 100               # combined configs: task.port + 100
     udp: false
     start_command: ""              # e.g. "tor" or "systemctl --user start tor"
-    stop_command: ""
-  warp:
-    enabled: auto
-    kind: socks5                   # socks5 (warp-plus) | wireguard (wgcf)
-    server: 127.0.0.1
-    port: 40000
-    listen_port: 1152
-    socks_port: 2152
-    port_offset: 200
-    udp: true
-    wg_profile: "runtime/warp/wgcf-profile.conf"
-    start_command: ""
     stop_command: ""
   dnstunnel:
     enabled: auto
@@ -311,7 +434,7 @@ layers:
 # installed are skipped, so the project still starts with zero extra configs.
 # Example: with Tor running you also get task1-eu-via-tor, proto-reality-via-tor ...
 # Per-task override: add   chain: [tor]   to that task.
-chain_layers: [tor, warp, dnstunnel, v2ray]
+chain_layers: [tor, dnstunnel, v2ray]
 
 # ---------------------------------------------------------------------
 #  TASKS — هر وظیفه = یک پورت mixed (SOCKS5+HTTP) + یک پورت SOCKS5 + یک گروه نود
@@ -444,3 +567,11 @@ shadowsocks: []
 
 # Full mihomo proxy dicts also work (ss, vmess, vless, trojan, hysteria2, ...).
 static_proxies: []
+
+# ---------------------------------------------------------------------
+#  Managed free endpoints discovered by ./proxbox-cli discover --apply
+#  (Shadowsocks / V2Ray; merged into static_proxies at load time)
+# ---------------------------------------------------------------------
+discovered:
+  shadowsocks: []
+  v2ray: []

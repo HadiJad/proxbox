@@ -6,7 +6,7 @@ them:
 * the list of subscription sources (per-source protocol filters + node caps),
 * the per-protocol mihomo providers (``proto-vless``, ``proto-reality``, ...),
 * the standalone protocol tasks,
-* the external transport layers (Tor / WARP / DNS tunnel / local V2Ray),
+* the external transport layers (Tor / DNS tunnel / local V2Ray),
 * one chained copy of every task per enabled layer (``task1-eu-via-tor``).
 
 Everything downstream (config generation, proxychains files, latency views,
@@ -29,12 +29,15 @@ FETCH_PROTOCOLS = (
     "ss",
     "vmess",
     "vless",
+    "v2ray",
     "trojan",
     "hysteria2",
     "tuic",
     "anytls",
     "ssr",
+    "socks",
     "socks5",
+    "mixed",
     "http",
     "privoxy",
     "burp",
@@ -48,9 +51,17 @@ PROTOCOL_ALIASES = {
     "hysteria-2": "hysteria2",
     "shadowsocks": "ss",
     "shadowsocksr": "ssr",
-    "socks": "socks5",
+    "v2ray-core": "v2ray",
+    "xray": "v2ray",
+    "xray-core": "v2ray",
+    "socks": "socks",
     "socks5": "socks5",
+    "socks5h": "socks5",
     "socks4": "socks4",
+    "mix": "mixed",
+    "mixed-proxy": "mixed",
+    "mixed-socks": "mixed",
+    "mixed-http": "mixed",
     "reality": "reality",
     "burpsuite": "burp",
     "burp-suite": "burp",
@@ -80,23 +91,6 @@ LAYER_DEFAULTS = {
         "start_command": "",
         "stop_command": "",
         "description": "Tor SOCKS5 (127.0.0.1:9050)",
-    },
-    # WARP: either a local SOCKS5 bridge (warp-plus/usque) or native mihomo
-    # WireGuard using a wgcf profile (`proxbox-cli warp --setup`).
-    "warp": {
-        "enabled": False,
-        "kind": "socks5",
-        "server": "127.0.0.1",
-        "port": 40000,
-        "listen_port": 1152,
-        "socks_port": 2152,
-        "port_offset": 200,
-        "udp": True,
-        "chain": [],
-        "start_command": "",
-        "stop_command": "",
-        "wg_profile": "runtime/warp/wgcf-profile.conf",
-        "description": "Cloudflare WARP (SOCKS5 or WireGuard)",
     },
     # DNS tunnel: a local SOCKS5 bridge produced by dnstt-client / slipstream.
     "dnstunnel": {
@@ -164,7 +158,10 @@ DEFAULTS = {
         "lazy": False,
         "stale_after_seconds": 600,
         "top_n": 15,
-        "max_delay_ms": 0,
+        # Hard latency ceiling: dead nodes and nodes slower than 650ms are
+        # never selected (and are removed by automatic prune).  A lower value
+        # may be configured, but nothing above 650ms is ever usable.
+        "max_delay_ms": 650,
         "replace_slower": True,
         "slower_margin_ms": 50,
         "watchdog_minutes": 2,
@@ -190,16 +187,50 @@ DEFAULTS = {
             {"name": "proto-pac", "protocol": "pac", "port": 1112, "socks_port": 2112, "strategy": "url-test"},
             {"name": "proto-http", "protocol": "http", "port": 1113, "socks_port": 2113, "strategy": "url-test"},
             {"name": "proto-socks5", "protocol": "socks5", "port": 1114, "socks_port": 2114, "strategy": "url-test"},
+            {"name": "proto-v2ray", "protocol": "v2ray", "port": 1115, "socks_port": 2115, "strategy": "url-test"},
+            {"name": "proto-socks", "protocol": "socks", "port": 1116, "socks_port": 2116, "strategy": "url-test"},
+            {"name": "proto-mixed", "protocol": "mixed", "port": 1117, "socks_port": 2117, "strategy": "url-test"},
         ],
     },
     "layers": copy.deepcopy(LAYER_DEFAULTS),
     # Layers applied to every task by default. Task-level `chain:` overrides it.
     # Entries whose layer is not available (auto + closed port) are skipped, so
-    # this is safe on a machine without Tor/WARP/DNS/V2Ray installed.
-    "chain_layers": ["tor", "warp", "dnstunnel", "v2ray"],
+    # this is safe on a machine without Tor/DNS/V2Ray installed.
+    "chain_layers": ["tor", "dnstunnel", "v2ray"],
     "tasks": [],
     "static_proxies": [],
     "shadowsocks": [],
+    # Automatic dead/timed-out node pruning (after refresh/run/health tests).
+    "prune": {
+        "enabled": True,
+        "after_refresh": True,
+        "after_run": True,
+        "after_test": True,
+        "min_failures": 1,
+        "max_remove_percent": 0,   # 0 = no cap; otherwise never remove more than N% per run
+        # Nodes whose latest measured latency is above this (hard maximum
+        # 650ms) are treated as dead/slow and removed too.
+        "max_delay_ms": 650,
+    },
+    # Free low-latency Shadowsocks / V2Ray source discovery.
+    "discovery": {
+        "enabled": True,
+        "max_ms": 650,
+        "limit": 8,
+        "timeout": 2.0,
+        "workers": 16,
+        "shadowsocks_sources": [
+            "https://raw.githubusercontent.com/mahdibland/SSAggregator/master/sub/sub_merge.txt",
+            "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub",
+            "https://raw.githubusercontent.com/roosterkid/openproxylist/main/V2RAY_RAW.txt",
+        ],
+        "v2ray_sources": [
+            "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/Eternity.txt",
+            "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub",
+            "https://raw.githubusercontent.com/roosterkid/openproxylist/main/V2RAY_RAW.txt",
+            "https://raw.githubusercontent.com/aiboboxx/v2rayfree/main/sub",
+        ],
+    },
     # Django dashboard (./proxbox-cli web / ./web.sh).  Bind to loopback if
     # you do not want the UI reachable from other machines.
     "web": {
@@ -296,6 +327,7 @@ def load_settings(path: Path | None = None) -> dict:
         user = yaml.safe_load(f) or {}
 
     merged = _deep_merge(DEFAULTS, user)
+    _merge_discovered_sections(merged)
 
     # ---- general --------------------------------------------------------
     general = merged.setdefault("general", {})
@@ -332,9 +364,9 @@ def load_settings(path: Path | None = None) -> dict:
             layer[key] = _int(layer.get(key, default[key]), default[key], f"layers.{name}.{key}")
         layer["chain"] = _as_list(layer.get("chain"))
         layer["udp"] = _bool(layer.get("udp"), bool(default.get("udp")))
-        if layer["kind"] not in ("socks5", "wireguard", "auto", "protocol"):
+        if layer["kind"] not in ("socks5", "auto", "protocol"):
             raise SettingsError(
-                f"layers.{name}.kind must be socks5, wireguard, auto or protocol"
+                f"layers.{name}.kind must be socks5, auto or protocol"
             )
 
     merged["chain_layers"] = [str(x) for x in _as_list(merged.get("chain_layers"))]
@@ -367,6 +399,8 @@ def load_settings(path: Path | None = None) -> dict:
     # ---- validation -----------------------------------------------------
     _validate_tasks(merged["tasks"])
     _validate_fastest(merged["fastest"])
+    _validate_prune(merged)
+    _validate_discovery(merged)
 
     # Django dashboard defaults.
     web = merged.setdefault("web", {})
@@ -387,19 +421,118 @@ def load_settings(path: Path | None = None) -> dict:
     return merged
 
 
+def _merge_discovered_sections(merged: dict) -> None:
+    """Merge the managed ``discovered:`` block into ``static_proxies``.
+
+    The block is written by ``proxbox-cli discover --apply`` / the dashboard
+    discovery button.  Keeping it separate lets us update discovered nodes
+    without rewriting or losing the user's comments in settings.yaml.
+    Discovered Shadowsocks and V2Ray entries are full mihomo proxy dicts; any
+    discovery metadata (latency/source) is stripped before merging.
+    """
+    raw = merged.get("discovered")
+    if not isinstance(raw, dict):
+        return
+    static = [dict(p) for p in (merged.get("static_proxies") or []) if isinstance(p, dict)]
+    meta_keys = {
+        "latency_ms", "latency", "ms", "free", "source", "source_url",
+        "discovered", "kind", "section",
+    }
+    seen_keys: set[tuple] = set()
+    names: set[str] = set()
+    for proxy in static:
+        name = str(proxy.get("name") or "")
+        if name:
+            names.add(name)
+        seen_keys.add(
+            (
+                str(proxy.get("type") or ""),
+                str(proxy.get("server") or ""),
+                str(proxy.get("port") or ""),
+                str(proxy.get("uuid") or proxy.get("password") or proxy.get("username") or ""),
+            )
+        )
+    for section in ("shadowsocks", "v2ray"):
+        entries = raw.get(section)
+        if isinstance(entries, dict):
+            entries = entries.get("proxies") or entries.get("servers") or entries.get("nodes") or []
+        if not isinstance(entries, list):
+            continue
+        for item in entries:
+            if not isinstance(item, dict):
+                continue
+            proxy = {k: v for k, v in item.items() if k not in meta_keys}
+            if not proxy.get("name") or not proxy.get("server") or not proxy.get("port"):
+                continue
+            key = (
+                str(proxy.get("type") or ""),
+                str(proxy.get("server") or ""),
+                str(proxy.get("port") or ""),
+                str(proxy.get("uuid") or proxy.get("password") or proxy.get("username") or ""),
+            )
+            if key in seen_keys:
+                continue
+            name = str(proxy["name"])
+            if name in names:
+                i = 2
+                while f"{name} #{i}" in names:
+                    i += 1
+                name = f"{name} #{i}"
+                proxy["name"] = name
+            names.add(name)
+            seen_keys.add(key)
+            static.append(proxy)
+    merged["static_proxies"] = static
+
+
+def _validate_prune(merged: dict) -> None:
+    prune = merged.setdefault("prune", copy.deepcopy(DEFAULTS["prune"]))
+    for key, value in DEFAULTS["prune"].items():
+        prune.setdefault(key, copy.deepcopy(value))
+    for key in ("enabled", "after_refresh", "after_run", "after_test"):
+        prune[key] = _bool(prune.get(key), bool(DEFAULTS["prune"][key]))
+    for key in ("min_failures", "max_remove_percent", "max_delay_ms"):
+        prune[key] = _int(prune.get(key, DEFAULTS["prune"][key]), DEFAULTS["prune"][key], f"prune.{key}")
+    if prune["min_failures"] < 1:
+        raise SettingsError("prune.min_failures must be >= 1")
+    if not (0 <= prune["max_remove_percent"] <= 100):
+        raise SettingsError("prune.max_remove_percent must be between 0 and 100")
+    # Hard policy: slow nodes above 650ms are always pruned; a lower cap is
+    # allowed, but values <= 0 or above 650 are normalised to 650.
+    if prune["max_delay_ms"] <= 0 or prune["max_delay_ms"] > 650:
+        prune["max_delay_ms"] = 650
+
+
+def _validate_discovery(merged: dict) -> None:
+    disc = merged.setdefault("discovery", copy.deepcopy(DEFAULTS["discovery"]))
+    for key, value in DEFAULTS["discovery"].items():
+        disc.setdefault(key, copy.deepcopy(value))
+    disc["enabled"] = _bool(disc.get("enabled"), True)
+    disc["max_ms"] = _int(disc.get("max_ms", 650), 650, "discovery.max_ms")
+    disc["limit"] = _int(disc.get("limit", 8), 8, "discovery.limit")
+    if disc["max_ms"] < 1:
+        raise SettingsError("discovery.max_ms must be >= 1")
+    if disc["max_ms"] > 650:
+        disc["max_ms"] = 650
+    if disc["limit"] < 1:
+        raise SettingsError("discovery.limit must be >= 1")
+    try:
+        disc["timeout"] = float(disc.get("timeout", 2.0))
+    except (TypeError, ValueError):
+        raise SettingsError("discovery.timeout must be a number")
+    if disc["timeout"] <= 0:
+        raise SettingsError("discovery.timeout must be > 0")
+    disc["workers"] = _int(disc.get("workers", 16), 16, "discovery.workers")
+    if disc["workers"] < 1:
+        raise SettingsError("discovery.workers must be >= 1")
+    for key in ("shadowsocks_sources", "v2ray_sources"):
+        disc[key] = [str(item) for item in _as_list(disc.get(key)) if str(item).strip()]
+
+
 def _resolve_enabled(layer: dict) -> bool:
     value = layer.get("enabled", False)
     if isinstance(value, str) and value.strip().lower() not in ("1", "true", "yes", "on", "false", "0", "no", "off", ""):
         if value.strip().lower() == "auto":
-            if layer.get("kind") in ("wireguard", "auto"):
-                try:
-                    from .paths import PROJECT_ROOT
-
-                    profile = PROJECT_ROOT / str(layer.get("wg_profile") or "")
-                    if profile.is_file():
-                        return True
-                except Exception:  # noqa: BLE001
-                    pass
             return _port_open(str(layer.get("server") or "127.0.0.1"), int(layer.get("port") or 0))
     return _bool(value, False)
 
@@ -633,6 +766,10 @@ def _validate_fastest(fast: dict) -> None:
         raise SettingsError("fastest.top_n must be >= 1")
     if fast["watchdog_minutes"] < 1:
         raise SettingsError("fastest.watchdog_minutes must be >= 1")
+    # Never use nodes above 650ms.  A stricter (lower) limit is preserved;
+    # 0/negative/no-limit and anything above 650 clamp to the hard 650ms cap.
+    if fast["max_delay_ms"] <= 0 or fast["max_delay_ms"] > 650:
+        fast["max_delay_ms"] = 650
 
 
 # --------------------------------------------------------------- providers
