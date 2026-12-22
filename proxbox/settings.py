@@ -159,8 +159,8 @@ DEFAULTS = {
         "stale_after_seconds": 600,
         "top_n": 15,
         # Hard latency ceiling: dead nodes and nodes slower than 650ms are
-        # never selected (and are removed by automatic prune).  A lower value
-        # may be configured, but nothing above 650ms is ever usable.
+        # never selected.  A lower value may be configured, but nothing above
+        # 650ms is ever usable.
         "max_delay_ms": 650,
         "replace_slower": True,
         "slower_margin_ms": 50,
@@ -200,18 +200,6 @@ DEFAULTS = {
     "tasks": [],
     "static_proxies": [],
     "shadowsocks": [],
-    # Automatic dead/timed-out node pruning (after refresh/run/health tests).
-    "prune": {
-        "enabled": True,
-        "after_refresh": True,
-        "after_run": True,
-        "after_test": True,
-        "min_failures": 1,
-        "max_remove_percent": 0,   # 0 = no cap; otherwise never remove more than N% per run
-        # Nodes whose latest measured latency is above this (hard maximum
-        # 650ms) are treated as dead/slow and removed too.
-        "max_delay_ms": 650,
-    },
     # Free low-latency Shadowsocks / V2Ray source discovery.
     "discovery": {
         "enabled": True,
@@ -399,7 +387,6 @@ def load_settings(path: Path | None = None) -> dict:
     # ---- validation -----------------------------------------------------
     _validate_tasks(merged["tasks"])
     _validate_fastest(merged["fastest"])
-    _validate_prune(merged)
     _validate_discovery(merged)
 
     # Django dashboard defaults.
@@ -483,24 +470,6 @@ def _merge_discovered_sections(merged: dict) -> None:
             seen_keys.add(key)
             static.append(proxy)
     merged["static_proxies"] = static
-
-
-def _validate_prune(merged: dict) -> None:
-    prune = merged.setdefault("prune", copy.deepcopy(DEFAULTS["prune"]))
-    for key, value in DEFAULTS["prune"].items():
-        prune.setdefault(key, copy.deepcopy(value))
-    for key in ("enabled", "after_refresh", "after_run", "after_test"):
-        prune[key] = _bool(prune.get(key), bool(DEFAULTS["prune"][key]))
-    for key in ("min_failures", "max_remove_percent", "max_delay_ms"):
-        prune[key] = _int(prune.get(key, DEFAULTS["prune"][key]), DEFAULTS["prune"][key], f"prune.{key}")
-    if prune["min_failures"] < 1:
-        raise SettingsError("prune.min_failures must be >= 1")
-    if not (0 <= prune["max_remove_percent"] <= 100):
-        raise SettingsError("prune.max_remove_percent must be between 0 and 100")
-    # Hard policy: slow nodes above 650ms are always pruned; a lower cap is
-    # allowed, but values <= 0 or above 650 are normalised to 650.
-    if prune["max_delay_ms"] <= 0 or prune["max_delay_ms"] > 650:
-        prune["max_delay_ms"] = 650
 
 
 def _validate_discovery(merged: dict) -> None:

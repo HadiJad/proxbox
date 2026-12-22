@@ -30,8 +30,6 @@ ProxBox is a **self-contained proxy client** for a Linux server. It combines:
 - **free Shadowsocks / V2Ray discovery** (`proxbox-cli discover`, dashboard
   panel) that probes public sources and keeps the fastest servers at or below
   **650ms**;
-- **automatic dead / `>650ms` pruning** (`proxbox-cli prune`, also triggered
-  after refresh/run/health tests);
 - a **dashboard dead-server filter** (rows with status `dead` are hidden by
   default, with an explicit opt-in toggle);
 - optional **Shadowsocks / any-protocol dedicated servers** owned by you;
@@ -73,7 +71,6 @@ The project is designed to be **relocatable** (anchored to its own folder) and
 | Provider cache | `runtime/providers/<source>.yaml` + `proto-*.yaml` (~1400 nodes across protocols) |
 | Tasks | 17 country/job tasks (`1081–1097` / `2081–2097`) + 17 protocol configs (`1101–1117` / `2101–2117`) |
 | Layers | Tor / DNS tunnel / V2Ray (`auto`; standalone `1151, 1153, 1154` / `2151, 2153, 2154`, chained `+100/+300/+400`) |
-| Auto-prune | dead/timed-out/`>650ms` nodes removed after refresh/run/health test (`prune.enabled: true`) |
 | Free discovery | Shadowsocks / V2Ray public sources probed over TCP, max **650ms**, default limit 12 per family |
 | Offline seeds | `seeds/providers/*.yaml` (local, git-ignored; created by `seed --export`) for `install.sh --offline` / `setup --offline` |
 | Auto-update | user cron, every 30 minutes, log `logs/autoupdate.log` |
@@ -148,9 +145,8 @@ cron (every N minutes)
            ├── PUT /providers/proxies/<name>   (reload file provider)
            └── pick() for select groups        (fastest alive node)
 
-discovery / pruning (optional)
-    ├── ./proxbox-cli discover --apply -> probe <=650ms SS/V2Ray -> discovered: block
-    └── ./proxbox-cli prune            -> remove dead/>650ms -> rebuild proto-* + reload
+discovery (optional)
+    └── ./proxbox-cli discover --apply -> probe <=650ms SS/V2Ray -> discovered: block
 ```
 
 Key property: **listeners are bound directly to a proxy group** via
@@ -191,7 +187,6 @@ proxbox/
 │   ├── protocols.py           ← share-link parsers (ss/vmess/vless/reality/…)
 │   ├── fastest.py             ← fastest-server policy, 650ms hard cap, ranking
 │   ├── discovery.py           ← free Shadowsocks/V2Ray discovery + managed discovered: writer
-│   ├── prune.py               ← automatic dead/timed-out/>650ms pruning
 │   ├── controller.py          ← mihomo REST API client
 │   ├── views.py               ← shared config view: current node + latency (ms)
 │   ├── updater.py             ← self-update engine (git pull + reinstall)
@@ -428,15 +423,10 @@ repairs dead or much slower nodes.
 | `slower_margin_ms` | int | `50` | minimum improvement before replacing a live node |
 | `watchdog_minutes` | int | `2` | cron interval for dead/slow replacement |
 
-### 6.4b `prune:` and `discovery:` — automatic cleanup and free discovery
+### 6.4b `discovery:` — free discovery
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `prune.enabled` | bool | `true` | remove confirmed dead/timed-out/`>650ms` nodes from provider caches |
-| `prune.after_refresh` / `after_run` / `after_test` | bool | `true` | run pruning automatically after source refresh, command runs, or health tests |
-| `prune.min_failures` | int | `1` | timeout history entries required before deleting a node |
-| `prune.max_remove_percent` | int | `0` | optional per-source safety cap (`0` = no cap) |
-| `prune.max_delay_ms` | int | `650` | remove measured nodes slower than this; hard-capped at **650ms** |
 | `discovery.enabled` | bool | `true` | enable free Shadowsocks / V2Ray discovery |
 | `discovery.max_ms` | int | `650` | maximum accepted TCP latency; hard ceiling **650ms** (lower allowed) |
 | `discovery.limit` | int | `12` | maximum accepted servers per family |
@@ -559,9 +549,8 @@ Django dashboard:
   runtime config, reloads mihomo, health-checks the chosen providers and
   refreshes the fastest ranking. The job runs in a background thread and the
   browser polls `/api/refresh/status`;
-- prune and free-discovery panels with status, **Prune now / Dry run / Health
-  check** and **Discover & apply / Probe only** buttons backed by
-  `/api/prune`, `/api/discovery` and `/api/discovery/status`.
+- a free-discovery panel with status and **Discover & apply / Probe only**
+  buttons backed by `/api/discovery` and `/api/discovery/status`.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -571,10 +560,10 @@ Django dashboard:
 
 API: `GET /api/servers[?protocol=x&include_dead=1]`, `POST /api/refresh`
 (JSON `{"protocol":"all"}`), `GET /api/refresh/status?job=ID`,
-`GET|POST /api/prune`, `GET|POST /api/discovery`,
+`GET|POST /api/discovery`,
 `GET /api/discovery/status`, `GET /healthz`. The `/api/servers` response
-includes `total_servers`, `all_servers`, `hidden_dead`, `include_dead`,
-`prune` and `discovery` status.
+includes `total_servers`, `all_servers`, `hidden_dead`, `include_dead` and
+`discovery` status.
 
 ### 6.5d `layers:` and `chain_layers:` — free external transports
 
@@ -892,8 +881,7 @@ table and the complete settings reference). Per-command details:
 | `maintain` (`watchdog`) | `[--refresh] [--all] [--dry-run] [--quiet] [--json]` | enforce the fastest policy now: replace dead select nodes, re-test dead url-test/fallback groups |
 | `update` | `[--quiet] [--offline]` | refresh sources, reload providers, re-pick fastest alive nodes; `--offline` reloads cache only |
 | `protocols` | `[--test] [--json]` | per-protocol node count + fastest measured node/ms |
-| `web` | `[--host H] [--port N]` | Django dashboard: live protocols/servers + ms (lowest first), dead servers hidden by default, refresh/prune/discover controls, task IDs |
-| `prune` | `[--dry-run] [--healthcheck] [--no-reload] [--no-artifacts] [--timeout S] [--json]` | remove confirmed dead/timed-out/`>650ms` nodes from provider caches and rebuild artifacts |
+| `web` | `[--host H] [--port N]` | Django dashboard: live protocols/servers + ms (lowest first), dead servers hidden by default, refresh/discover controls, task IDs |
 | `discover` (`discovery`) | `[--apply] [--dry-run] [--status] [--kind KIND] [--max-ms N] [--limit N] [--timeout S] [--workers N] [--json]` | probe free Shadowsocks/V2Ray sources (`<=650ms`) and optionally save them to `discovered:` |
 | `layers` | `[--json] [--test] [--start NAME] [--stop NAME]` | Tor/DNS tunnel/V2Ray endpoints, open ports, ms, chained configs |
 | `selftest` | `[--quick] [--json] [--limit N]` | sources + protocols + layers + exit IP/ms of every config |
@@ -1035,17 +1023,14 @@ Absolute anchors derived from `__file__`:
 
 Add a new generated file here first, then use it in `configgen.py`.
 
-### `discovery.py` / `prune.py` / `fastest.py`
+### `discovery.py` / `fastest.py`
 
 - `discovery.status(settings)`, `run_discovery(settings, ...)`,
   `discover_section(...)`, `apply_discovery(result, settings_path=None)` —
   free Shadowsocks/V2Ray discovery, TCP probing, 650ms cap, and comment-safe
   managed `discovered:` block updates.
-- `prune.run_prune(settings, controller, ...)`, `summary_text(stats)` —
-  remove confirmed dead/timed-out/`>650ms` nodes, rebuild protocol providers,
-  runtime configs and fastest artifacts, reload mihomo.
 - `fastest` — hard 650ms latency ceiling, fastest-node ranking and repair
-  policy shared by `fastest`, `maintain`, `prune` and config generation.
+  policy shared by `fastest`, `maintain` and config generation.
 
 ### `settings.py`
 
@@ -1255,7 +1240,6 @@ that function if you need different tuning.
 ./proxbox-cli sources
 ./proxbox-cli autoupdate
 ./proxbox-cli layers
-./proxbox-cli prune --dry-run
 ./proxbox-cli discover --status
 ./px 1 curl -s https://api.ipify.org
 ./sx 1 curl -s https://api.ipify.org
@@ -1281,7 +1265,7 @@ that function if you need different tuning.
 | UDP-based app fails | proxychains has no UDP; use native SOCKS5 via `sx` |
 | dead servers hidden in dashboard | intended default; tick **Show dead servers** or request `/api/servers?include_dead=1` |
 | discovery source fails | previous applied entries are kept; inspect `./proxbox-cli discover --status` or `--json` source errors |
-| latency never exceeds 650ms | hard policy; `fastest.max_delay_ms`, `prune.max_delay_ms` and `discovery.max_ms` are clamped to 650ms |
+| latency never exceeds 650ms | hard policy; `fastest.max_delay_ms` and `discovery.max_ms` are clamped to 650ms |
 
 ### Logs
 
@@ -1365,12 +1349,10 @@ source ./aliases.sh && px5 curl -s https://api.ipify.org
 curl --socks5-hostname 127.0.0.1:2085 https://api.ipify.org
 curl -x http://127.0.0.1:1085 https://api.ipify.org
 
-# free discovery + pruning + dead filter
+# free discovery + dead filter
 ./proxbox-cli discover --status
 ./proxbox-cli discover --apply          # probe free SS/V2Ray <=650ms and save
 ./proxbox-cli discover --kind v2ray --apply
-./proxbox-cli prune --dry-run
-./proxbox-cli prune
 ./proxbox-cli web                       # dead rows hidden; toggle Show dead servers
 
 # extend

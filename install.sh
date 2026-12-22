@@ -11,7 +11,7 @@
 #       (runtime/config.yaml + runtime/proxychains/<task>.conf)
 #    4. installs proxychains4 via apt if missing (system package)
 #    5. installs GLOBAL commands: proxychains4, px, sx, proxbox, proxbox-update,
-#       proxbox-web (Django dashboard with live protocols, prune + discovery)
+#       proxbox-web (Django dashboard with live protocols + discovery)
 #       (into /usr/local/bin with sudo, else ~/.local/bin) and creates
 #       ~/proxbox + ~/proxybox compatibility symlinks. This is what makes
 #       `proxychains4 -f runtime/proxychains/task1-eu.conf ...` work from any
@@ -226,9 +226,19 @@ fi
 [ "$(uname -s)" = "Linux" ] || die "this installer targets Linux (Ubuntu/Debian)"
 ARCH="$(uname -m)"
 case "$ARCH" in
-  x86_64)  MARCH="amd64" ;;
-  aarch64) MARCH="arm64" ;;
-  *) die "unsupported architecture: $ARCH (bundle supports amd64/arm64)" ;;
+  x86_64|amd64)        MARCH="amd64" ;;
+  aarch64|arm64)       MARCH="arm64" ;;
+  armv8l|armv7l|armv7|armhf) MARCH="armv7" ;;
+  armv6l|armv6)        MARCH="armv6" ;;
+  armv5l|armv5)        MARCH="armv5" ;;
+  i386|i486|i586|i686|x86) MARCH="386" ;;
+  riscv64)             MARCH="riscv64" ;;
+  ppc64le)             MARCH="ppc64le" ;;
+  s390x)               MARCH="s390x" ;;
+  loongarch64|loong64) MARCH="loong64-abi2" ;;
+  mips64el|mips64le)   MARCH="mips64le" ;;
+  mips64)              MARCH="mips64" ;;
+  *) die "unsupported architecture: $ARCH" ;;
 esac
 command -v python3 >/dev/null 2>&1 || die "python3 not found — install it first: apt install python3"
 command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || die "curl or wget required"
@@ -238,29 +248,41 @@ if [ "$OFFLINE" -eq 1 ]; then
 fi
 
 fetch() { # fetch <url> <outfile>
-  if command -v curl >/dev/null 2>&1; then curl -fsSL -m 180 -o "$2" "$1"; else wget -qO "$2" "$1"; fi
+  local url="$1" out="$2" attempt
+  for attempt in 1 2 3; do
+    if command -v curl >/dev/null 2>&1; then
+      curl -fsSL -m 300 -o "$out" "$url" && return 0
+    fi
+    if command -v wget >/dev/null 2>&1; then
+      wget -q -T 60 -O "$out" "$url" && return 0
+    fi
+    rm -f "$out"
+    sleep 2
+  done
+  return 1
 }
 
 # ---------------------------------------------------------------- 1. mihomo binary
 BIN="$ROOT/bin/mihomo"
 BIN_OK=0
-HASH_OK=1
-if command -v sha256sum >/dev/null 2>&1 && [ -f "$ROOT/bin/mihomo.sha256" ]; then
-  (cd "$ROOT/bin" && echo "$(cat mihomo.sha256)  mihomo" | sha256sum -c --status >/dev/null 2>&1) && HASH_OK=0 || HASH_OK=1
-fi
-if [ "$FORCE_DOWNLOAD" -eq 0 ] && [ "$HASH_OK" -ne 0 ]; then
-  warn "bundled binary sha256 mismatch — re-downloading"
-  FORCE_DOWNLOAD=1
-elif [ "$HASH_OK" -eq 0 ]; then
-  ok "bundled mihomo binary sha256 verified"
-fi
-
-if [ -x "$BIN" ] && [ "$FORCE_DOWNLOAD" -eq 0 ]; then
-  if "$BIN" -v >/dev/null 2>&1; then
-    ok "mihomo binary runs: $("$BIN" -v 2>/dev/null | head -n1)"
-    BIN_OK=1
-  else
-    warn "bundled binary cannot run on $ARCH — trying to download $MARCH build"
+if [ "$FORCE_DOWNLOAD" -eq 0 ] && [ -x "$BIN" ]; then
+  if [ -f "$ROOT/bin/mihomo.sha256" ] && command -v sha256sum >/dev/null 2>&1; then
+    EXPECTED="$(awk '{print $1}' "$ROOT/bin/mihomo.sha256" | tr -d '\r\n')"
+    ACTUAL="$(sha256sum "$BIN" | awk '{print $1}')"
+    if [ -n "$EXPECTED" ] && [ "$EXPECTED" = "$ACTUAL" ]; then
+      ok "bundled mihomo binary sha256 verified"
+    else
+      warn "bundled binary sha256 mismatch — re-downloading"
+      FORCE_DOWNLOAD=1
+    fi
+  fi
+  if [ "$FORCE_DOWNLOAD" -eq 0 ]; then
+    if "$BIN" -v >/dev/null 2>&1; then
+      ok "mihomo binary runs: $("$BIN" -v 2>/dev/null | head -n1)"
+      BIN_OK=1
+    else
+      warn "bundled binary cannot run on $ARCH — trying to download $MARCH build"
+    fi
   fi
 fi
 
@@ -268,19 +290,31 @@ if [ "$BIN_OK" -ne 1 ]; then
   if [ "$OFFLINE" -eq 1 ]; then
     die "bundled mihomo binary is missing/unusable and --offline forbids downloading it — copy bin/mihomo manually"
   fi
-  inf "downloading latest mihomo for $MARCH ..."
+  mkdir -p "$ROOT/bin" || die "cannot create $ROOT/bin"
+  inf "downloading latest mihomo for $MARCH ($ARCH) ..."
   VER="$(curl -fsSL -m 30 https://api.github.com/repos/MetaCubeX/mihomo/releases/latest 2>/dev/null \
-        | grep -m1 -oP '"tag_name":\s*"\K[^"]+' || true)"
+        | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1 || true)"
   [ -n "$VER" ] || VER="$(curl -fsSI -m 30 https://github.com/MetaCubeX/mihomo/releases/latest 2>/dev/null \
-        | grep -i '^location' | sed 's|.*/tag/||' | tr -d '\r\n')"
+        | awk -F/ 'tolower($1) ~ /^location:/ {gsub(/\r/, "", $NF); print $NF; exit}')"
   [ -n "$VER" ] || die "cannot detect latest mihomo version — download manually from https://github.com/MetaCubeX/mihomo/releases and put it in bin/mihomo"
-  TMP="$ROOT/bin/mihomo.gz"
+  TMP="$ROOT/bin/.mihomo-download-$$.gz"
   fetch "https://github.com/MetaCubeX/mihomo/releases/download/${VER}/mihomo-linux-${MARCH}-${VER}.gz" "$TMP" \
-    || die "download failed — get mihomo-linux-${MARCH}-${VER}.gz manually into bin/"
-  gunzip -cf "$TMP" > "$BIN" && rm -f "$TMP"
-  chmod +x "$BIN"
-  "$BIN" -v >/dev/null 2>&1 || die "downloaded binary does not run on this machine"
-  ok "mihomo $VER installed to bin/mihomo"
+    || { rm -f "$TMP"; die "download failed — get mihomo-linux-${MARCH}-${VER}.gz manually into bin/"; }
+  if ! gunzip -cf "$TMP" > "$BIN.new" 2>/dev/null; then
+    rm -f "$TMP" "$BIN.new"
+    die "downloaded archive is invalid — get mihomo-linux-${MARCH}-${VER}.gz manually into bin/"
+  fi
+  rm -f "$TMP"
+  chmod +x "$BIN.new"
+  if ! "$BIN.new" -v >/dev/null 2>&1; then
+    rm -f "$BIN.new"
+    die "downloaded $MARCH binary does not run on this machine"
+  fi
+  mv -f "$BIN.new" "$BIN"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$BIN" | awk '{print $1}' > "$ROOT/bin/mihomo.sha256"
+  fi
+  ok "mihomo $VER ($MARCH) installed to bin/mihomo"
 fi
 
 # ---------------------------------------------------------------- 2. isolated venv
@@ -418,14 +452,13 @@ cat <<SUMMARY
     ./web.sh                          # same (global: proxbox-web)
     # all protocols + ms (fastest first), dead servers hidden by default
     # opt-in "show dead servers" filter or ?include_dead=1 on /api/servers
-    # refresh-all / refresh-protocol / prune-dead / discover-free controls
-    # APIs: /api/servers, /api/refresh, /api/prune, /api/discovery, /healthz
+    # refresh-all / refresh-protocol / discover-free controls
+    # APIs: /api/servers, /api/refresh, /api/discovery, /healthz
 
-  Free discovery + prune:
+  Free discovery:
     ./proxbox-cli discover --status   # configured Shadowsocks/V2Ray sources
     ./proxbox-cli discover --apply    # fetch free SS/V2Ray, probe <=650ms, save
-    ./proxbox-cli prune               # remove dead/timeout/>650ms nodes (auto too)
-    ./proxbox-cli status              # service, ports, auto-prune + discovery
+    ./proxbox-cli status              # service, ports + discovery
     curl --socks5-hostname 127.0.0.1:2081 https://api.ipify.org
 
   Free protocols + layers:

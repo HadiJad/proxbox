@@ -75,13 +75,12 @@ class CliSmokeTests(unittest.TestCase):
             timeout=45,
         )
 
-    def test_help_lists_new_discovery_prune_and_protocols(self):
+    def test_help_lists_discovery_and_protocols(self):
         proc = self.run_cli("help")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         out = proc.stdout.lower()
         for marker in (
             "discover",
-            "prune",
             "shadowsocks",
             "v2ray",
             "socks",
@@ -93,10 +92,10 @@ class CliSmokeTests(unittest.TestCase):
             self.assertIn(marker, out)
 
     def test_subcommand_help_and_wrapper_syntax(self):
-        for args in (("prune", "--help"), ("discover", "--help"), ("protocols", "--help")):
+        for args in (("discover", "--help"), ("protocols", "--help")):
             proc = self.run_cli(*args)
             self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("--dry-run", self.run_cli("prune", "--help").stdout)
+        self.assertIn("--dry-run", self.run_cli("discover", "--help").stdout)
         self.assertIn("--apply", self.run_cli("discover", "--help").stdout)
 
         for script, command in (
@@ -123,16 +122,13 @@ class CliSmokeTests(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, f"{script}: {proc.stderr}")
 
-    def test_status_mentions_prune_and_free_discovery(self):
+    def test_status_mentions_free_discovery(self):
         proc = self.run_cli("status")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("Auto-prune", proc.stdout)
         self.assertIn("Free discovery", proc.stdout)
         self.assertIn("shadowsocks", proc.stdout)
         self.assertIn("v2ray", proc.stdout)
-        self.assertIn("650ms", proc.stdout)
-        self.assertIn("max_delay_ms=650ms", proc.stdout)
-        self.assertIn(">650ms", proc.stdout)
+        self.assertIn("max_ms=650", proc.stdout)
 
     def test_discover_status_json_shape(self):
         proc = self.run_cli("discover", "--status", "--json")
@@ -175,13 +171,11 @@ class DashboardApiTests(unittest.TestCase):
         self.assertIn("hidden_dead", payload)
         html = views.index(factory.get("/")).content.decode("utf-8")
         for marker in (
-            'id="prunePanel"',
             'id="discoveryPanel"',
             'id="showDeadBox"',
             'id="discBtn"',
             'id="discDryBtn"',
             "/api/discovery",
-            "/api/prune",
             "include_dead=1",
             "renderDiscovery(",
             "state.includeDead",
@@ -202,7 +196,7 @@ class DashboardApiTests(unittest.TestCase):
         ]
         summaries = [{"name": "ss", "provider": "proto-ss", "nodes": 3, "alive": 1, "fastest": 40}]
         factory = RequestFactory()
-        settings = {"prune": {}, "discovery": {"enabled": True}}
+        settings = {"discovery": {"enabled": True}}
         with mock.patch.object(views, "load_settings", return_value=settings), \
              mock.patch.object(views, "_collect_servers", return_value=(rows, summaries, True, None, None)), \
              mock.patch.object(views, "_collect_tasks", return_value=[]):

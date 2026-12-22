@@ -232,7 +232,7 @@
   .filter-pop .fp-foot button[data-act=clear]{color:var(--red);border-color:rgba(255,107,122,.35);
     background:rgba(255,107,122,.06);font-size:11px}
   .filter-pop .fp-foot button[data-act=clear]:hover{border-color:var(--red)}
-  /* dashboard panels (prune / discovery) */
+  /* dashboard panels (discovery) */
   .panel{margin:0 0 22px;border:1px solid var(--line);border-radius:16px;
     background:var(--panel);box-shadow:var(--shadow);padding:15px 16px}
   .panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
@@ -332,21 +332,6 @@
     <b data-i18n="job.title">وضعیت بروزرسانی:</b> <span id="jobStatus">-</span>
     <div class="jobsteps" id="jobSteps"></div>
   </div>
-
-  <section id="prunePanel" class="panel" aria-live="polite">
-    <div class="panel-head">
-      <h2><span data-i18n="prune.title">حذف خودکار سرورهای مرده / تایم‌اوت‌شده</span>
-        <span id="pruneBadge" class="badge">—</span></h2>
-      <div class="panel-actions">
-        <button type="button" id="pruneBtn" class="primary small" data-i18n="prune.run">حذف سرورهای مرده</button>
-        <button type="button" id="pruneDryBtn" class="ghost small" data-i18n="prune.dry">پیش‌نمایش حذف (بدون تغییر)</button>
-        <button type="button" id="pruneCheckBtn" class="ghost small" data-i18n="prune.check">تست سلامت + حذف مرده‌ها</button>
-      </div>
-    </div>
-    <div id="pruneError" class="panel-error" hidden></div>
-    <div id="pruneOk" class="panel-ok" hidden></div>
-    <div class="panel-grid" id="pruneGrid"></div>
-  </section>
 
   <section id="discoveryPanel" class="panel" aria-live="polite">
     <div class="panel-head">
@@ -506,26 +491,8 @@ const I18N = {
     "foot.web.c": "— آدرس:",
     "foot.use.a": "استفاده از یک پروتکل/کانفیگ:",
     "foot.line3": "دکمه بروزرسانی، منابع رایگان را دوباره دانلود می‌کند، provider پروتکل انتخابی را در mihomo reload می‌کند و همه‌ی نودها را health-check می‌کند؛ نتیجه از کمترین ms مرتب نمایش داده می‌شود.",
-    "prune.title": "حذف خودکار سرورهای مرده / تایم‌اوت‌شده / بالای ۶۵۰ms",
-    "prune.run": "حذف سرورهای مرده",
-    "prune.dry": "پیش‌نمایش حذف (بدون تغییر)",
-    "prune.check": "تست سلامت + حذف مرده‌ها",
-    "prune.k.state": "وضعیت خودکار",
-    "prune.k.triggers": "بعد از رفرش / اجرا / تست",
-    "prune.k.threshold": "حداقل خطای لازم",
-    "prune.k.delay": "سقف تاخیر (حذف بالای ۶۵۰ms)",
-    "prune.k.last": "آخرین نتیجه",
-    "prune.k.removed": "حذف‌شده",
-    "prune.on": "فعال",
-    "prune.off": "غیرفعال",
-    "prune.yes": "بله",
-    "prune.no": "خیر",
-    "prune.last.none": "هنوز اجرا نشده",
-    "prune.last.summary": "{removed} حذف‌شده، {kept} نگه‌داشته‌شده، {sources} منبع",
-    "prune.running": "در حال حذف/تست سرورهای مرده...",
-    "prune.done": "حذف خودکار تمام شد: {removed} نود مرده حذف شد",
-    "prune.dry.done": "پیش‌نمایش: {removed} نود مرده قابل حذف است (تغییری اعمال نشد)",
-    "prune.error": "خطا در حذف خودکار: {error}",
+    "disc.on": "فعال",
+    "disc.off": "غیرفعال",
     "disc.title": "کشف رایگان Shadowsocks / V2Ray (کم‌ترین ms)",
     "disc.run": "کشف و افزودن خودکار",
     "disc.dry": "فقط بررسی (بدون ذخیره)",
@@ -630,26 +597,8 @@ const I18N = {
     "foot.web.c": "— URL:",
     "foot.use.a": "Use a protocol/config:",
     "foot.line3": "The refresh button re-downloads the free sources, reloads the selected protocol provider in mihomo and health-checks all nodes; results are sorted from lowest ms.",
-    "prune.title": "Automatic dead / timed-out / >650ms server removal",
-    "prune.run": "Prune dead servers",
-    "prune.dry": "Preview pruning (dry run)",
-    "prune.check": "Health-check + prune dead",
-    "prune.k.state": "Auto state",
-    "prune.k.triggers": "After refresh / run / test",
-    "prune.k.threshold": "Min failures",
-    "prune.k.delay": "Delay cap (remove >650ms)",
-    "prune.k.last": "Last result",
-    "prune.k.removed": "Removed",
-    "prune.on": "enabled",
-    "prune.off": "disabled",
-    "prune.yes": "yes",
-    "prune.no": "no",
-    "prune.last.none": "not run yet",
-    "prune.last.summary": "{removed} removed, {kept} kept, {sources} source(s)",
-    "prune.running": "Pruning/testing dead servers...",
-    "prune.done": "Auto-prune finished: {removed} dead node(s) removed",
-    "prune.dry.done": "Preview: {removed} dead node(s) would be removed (nothing changed)",
-    "prune.error": "Prune failed: {error}",
+    "disc.on": "enabled",
+    "disc.off": "disabled",
     "disc.title": "Free low-ms Shadowsocks / V2Ray discovery",
     "disc.run": "Discover & apply free servers",
     "disc.dry": "Probe only (dry run)",
@@ -1195,7 +1144,6 @@ function render(keepScroll) {
   dot.className = "dot " + (data.controller ? "ok" : "bad");
   text.textContent = data.controller ? t("ctrl.ok") : t("ctrl.bad");
 
-  renderPrune(data.prune || {});
   renderDiscovery(data.discovery || {});
   renderCards(data.protocols || []);
   renderTasks(data.tasks || []);
@@ -1203,34 +1151,10 @@ function render(keepScroll) {
   if (!keepScroll) window.scrollTo({top: 0, behavior: "smooth"});
 }
 
-function renderPrune(pr) {
-  const badge = $("#pruneBadge");
-  if (badge) {
-    badge.textContent = pr.enabled ? t("prune.on") : t("prune.off");
-    badge.className = "badge " + (pr.enabled ? "alive" : "unknown");
-  }
-  const grid = $("#pruneGrid");
-  if (grid) {
-    const last = pr.last;
-    const lastText = last
-      ? t("prune.last.summary", {removed: last.removed || 0, kept: last.kept || 0, sources: (last.sources || []).length})
-      : t("prune.last.none");
-    const cells = [
-      [t("prune.k.state"), pr.enabled ? t("prune.on") : t("prune.off")],
-      [t("prune.k.triggers"), `refresh=${pr.after_refresh ? t("prune.yes") : t("prune.no")} · run=${pr.after_run ? t("prune.yes") : t("prune.no")} · test=${pr.after_test ? t("prune.yes") : t("prune.no")}`],
-      [t("prune.k.threshold"), `min_failures=${pr.min_failures ?? 1} · cap=${pr.max_remove_percent || 0}%`],
-      [t("prune.k.delay"), `${pr.max_delay_ms ?? 650} ms — dead/timeout/>650ms removed`],
-      [t("prune.k.last"), last ? lastText : t("prune.last.none")],
-      [t("prune.k.removed"), last ? String(last.removed || 0) : "—"]
-    ];
-    grid.innerHTML = cells.map(([k, v]) => `<div class="panel-cell"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("");
-  }
-}
-
 function renderDiscovery(ds) {
   const badge = $("#discBadge");
   if (badge) {
-    badge.textContent = ds.enabled ? t("prune.on") : t("prune.off");
+    badge.textContent = ds.enabled ? t("disc.on") : t("disc.off");
     badge.className = "badge " + (ds.enabled ? "alive" : "unknown");
   }
   const grid = $("#discGrid");
@@ -1246,7 +1170,7 @@ function renderDiscovery(ds) {
       });
     }
     const cells = [
-      [t("disc.k.state"), ds.enabled ? t("prune.on") : t("prune.off")],
+      [t("disc.k.state"), ds.enabled ? t("disc.on") : t("disc.off")],
       [t("disc.k.limits"), `${ds.max_ms ?? 650} ms / ${ds.limit ?? 8} / ${ds.timeout ?? 2}s`],
       [t("disc.k.servers"), `Shadowsocks=${ss.configured_sources || 0} · V2Ray=${v2.configured_sources || 0}`],
       [t("disc.k.source"), ss.sources && ss.sources.length ? `${ss.sources.length}` : t("disc.v.none")],
@@ -1255,36 +1179,6 @@ function renderDiscovery(ds) {
       [t("disc.k.last"), lastText]
     ];
     grid.innerHTML = cells.map(([k, v]) => `<div class="panel-cell"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("");
-  }
-}
-
-async function pruneNow(mode) {
-  const err = $("#pruneError"), note = $("#pruneOk");
-  if (err) { err.hidden = true; err.textContent = ""; }
-  if (note) { note.hidden = false; note.textContent = t("prune.running"); }
-  const buttons = document.querySelectorAll("#pruneBtn,#pruneDryBtn,#pruneCheckBtn");
-  buttons.forEach((b) => { b.disabled = true; });
-  try {
-    const payload = {};
-    if (mode === "dry") payload.dry_run = true;
-    if (mode === "check") payload.healthcheck = true;
-    const res = await fetch("/api/prune", {
-      method: "POST",
-      headers: {"Content-Type": "application/json", "X-CSRFToken": CSRF},
-      body: JSON.stringify(payload)
-    });
-    const data = await res.json();
-    if (!res.ok || data.ok === false) throw new Error(data.error || "error");
-    const st = data.prune || {};
-    if (note) note.textContent = mode === "dry"
-      ? t("prune.dry.done", {removed: st.removed || 0})
-      : t("prune.done", {removed: st.removed || 0});
-    await load(true);
-  } catch (e) {
-    if (note) { note.hidden = true; note.textContent = ""; }
-    if (err) { err.hidden = false; err.textContent = t("prune.error", {error: e.message}); }
-  } finally {
-    buttons.forEach((b) => { b.disabled = false; });
   }
 }
 
@@ -1495,9 +1389,6 @@ $("#protocolSelect").addEventListener("change", (event) => {
   state.protocol = event.target.value;
   load();
 });
-$("#pruneBtn").addEventListener("click", () => pruneNow("run"));
-$("#pruneDryBtn").addEventListener("click", () => pruneNow("dry"));
-$("#pruneCheckBtn").addEventListener("click", () => pruneNow("check"));
 $("#discBtn").addEventListener("click", () => discoverNow(false));
 $("#discDryBtn").addEventListener("click", () => discoverNow(true));
 $("#refreshBtn").addEventListener("click", refreshSelected);

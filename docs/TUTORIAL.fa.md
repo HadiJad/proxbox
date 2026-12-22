@@ -20,8 +20,8 @@
 6. دستورهای جهانی (`proxychains4`، `px`، `sx`، `proxbox` و ...) و سیم‌لینک‌های
    سازگاری `~/proxbox` و `~/proxybox` نصب شدند، پس از **هر پوشه‌ای** کار می‌کنند.
 7. mihomo اجرا شد، همه‌ی منابع رایگان settings.yaml (پیش‌فرض ۲۶ منبع، شامل
-   منابع اضافه‌ی Shadowsocks/V2Ray) دانلود شد، providerهای هر پروتکل ساخته شد،
-   حذف خودکار نودهای مرده/`>650ms` اجرا شد و تست اولیه گرفته شد.
+   منابع اضافه‌ی Shadowsocks/V2Ray) دانلود شد، providerهای هر پروتکل ساخته شد
+   و تست اولیه گرفته شد.
 
 اگر هنوز نصب نکرده‌اید: `./install.sh` (یا `sudo ./install.sh`).
 
@@ -132,22 +132,19 @@ curl -x http://127.0.0.1:1101 https://api.ipify.org   # Reality (مقاوم به
 و ms مستقل می‌سازد. لایه‌های نصب‌نشده با خیال راحت نادیده گرفته می‌شوند.
 جدول پورت‌ها و روش راه‌اندازی لایه‌ها در بخش ۱۶ فایل README است.
 
-### گام ۳ج — کشف رایگان، حذف خودکار و فیلتر پنل
+### گام ۳ج — کشف رایگان و فیلتر پنل
 
-سرورهای رایگان Shadowsocks / V2Ray را از منابع عمومی تنظیم‌شده کشف کنید یا
-نودهای مرده/`>650ms` را دستی حذف کنید:
+سرورهای رایگان Shadowsocks / V2Ray را از منابع عمومی تنظیم‌شده کشف کنید:
 
 ```bash
 ./proxbox-cli discover --status      # منابع تنظیم‌شده و تعداد ذخیره‌شده
 ./proxbox-cli discover --apply       # دریافت/تست سرورهای <=650ms و ذخیره
 ./proxbox-cli discover --dry-run     # فقط تست، بدون تغییر settings
-./proxbox-cli prune --dry-run        # پیش‌نمایش حذف مرده/تایم‌اوت/>650ms
-./proxbox-cli prune                  # پاک‌سازی فوری کش providerها
 ```
 
 نتیجه‌ی کشف در بلوک مدیریت‌شده‌ی `discovered:` فایل `settings.yaml` ذخیره
 می‌شود، هنگام بارگذاری با `static_proxies` ادغام می‌شود و با بازسازی کانفیگ‌ها
-بارگذاری می‌گردد. پنل Django (`./proxbox-cli web`) دکمه‌های کشف/حذف دارد و
+بارگذاری می‌گردد. پنل Django (`./proxbox-cli web`) دکمه‌های کشف دارد و
 سرورهای مرده را به‌صورت پیش‌فرض پنهان می‌کند؛ برای دیدن آن‌ها تیک **Show dead
 servers** را بزنید یا `/api/servers?include_dead=1` را صدا بزنید.
 
@@ -170,7 +167,6 @@ servers** را بزنید یا `/api/servers?include_dead=1` را صدا بزن�
 | تست دوباره و نمایش ۲۵ سرور برتر | `./proxbox-cli fastest -n 25 --refresh` |
 | اتصال سریع‌ترین سرور به یک task | `./proxbox-cli fastest --pick task2-fastest --index 1` |
 | جایگزینی فوری سرورهای مرده/کند | `./proxbox-cli maintain` |
-| حذف نودهای مرده/تایم‌اوت/>650ms | `./proxbox-cli prune` (خودکار بعد از رفرش/اجرا/تست) |
 | کشف رایگان Shadowsocks/V2Ray | `./proxbox-cli discover --apply` |
 | وضعیت منابع کشف | `./proxbox-cli discover --status` |
 | دیدن همه‌ی کانفیگ‌ها + نود + ms | `./proxbox-cli configs` |
@@ -269,7 +265,7 @@ static_proxies:
 ./install.sh --update | --refresh | --check-update | --shims-only          ← بروزرسانی
 ./update.sh [--check|--stash]                                              ← بروزرسانی خودکار
 ./proxbox-cli  setup|start|stop|restart|status|configs|list|switch|pick|update|upgrade|shims|test|run|sources|doctor|where
-./proxbox-cli  prune|discover|protocols|layers|selftest|web
+./proxbox-cli  discover|protocols|layers|selftest|web
 proxychains4 -f runtime/proxychains/<task>.conf <command>   ← استفاده‌ی نهایی (هر پوشه‌ای)
 ./px  <task|port|index>  <command>      ← proxychains4 (۱۵ task، پورت 1081-1095)
 ./sx  <task|port|index>  <command>      ← SOCKS5      (پورت 2081-2095)

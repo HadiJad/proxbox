@@ -30,8 +30,6 @@ ProxBox یک **کلاینت پروکسی خودکفا** برای سرور لین
   `proxbox-cli upgrade`) با حفظ `settings.yaml`؛
 - **کشف رایگان Shadowsocks / V2Ray** (`proxbox-cli discover` و پنل وب) که منابع
   عمومی را با TCP تست می‌کند و سریع‌ترین سرورهای `<=650ms` را ذخیره می‌کند؛
-- **حذف خودکار نودهای مرده / `>650ms`** (`proxbox-cli prune` و اجرای خودکار پس
-  از رفرش/فرمان/تست سلامت)؛
 - **فیلتر سرورهای مرده در پنل** (ردیف‌های `dead` به‌صورت پیش‌فرض پنهان‌اند و با
   یک تیک قابل نمایش‌اند)؛
 - سرورهای **Shadowsocks / هر پروتکل دیگر** که خودت داری (اختیاری)؛
@@ -73,7 +71,6 @@ ProxBox یک **کلاینت پروکسی خودکفا** برای سرور لین
 | کش provider | `runtime/providers/<source>.yaml` + `proto-*.yaml` (حدود ۷۵۰ نود در پروتکل‌ها) |
 | تسک‌ها | ۱۷ تسک کشوری/کاری (`1081–1097` / `2081–2097`) + ۱۷ کانفیگ پروتکلی (`1101–1117` / `2101–2117`) |
 | لایه‌ها | Tor / تونل DNS / V2Ray (`auto`؛ مستقل `1151, 1153, 1154` / `2151, 2153, 2154`، ترکیبی `+100/+300/+400`) |
-| حذف خودکار | نودهای مرده/تایم‌اوت/`>650ms` بعد از رفرش/اجرا/تست سلامت حذف می‌شوند (`prune.enabled: true`) |
 | کشف رایگان | منابع عمومی Shadowsocks / V2Ray با TCP تست می‌شوند، سقف **650ms**، پیش‌فرض ۱۲ سرور برای هر خانواده |
 | seed آفلاین | `seeds/providers/*.yaml` (محلی و git-ignored؛ ساخته‌شده با `seed --export`) برای `install.sh --offline` / `setup --offline` |
 | آپدیت خودکار | کران‌جاب کاربر، هر ۳۰ دقیقه، لاگ `logs/autoupdate.log` |
@@ -148,9 +145,8 @@ mihomo (systemd یا پس‌زمینه)
            ├── PUT /providers/proxies/<name>   (رفرش provider فایلی)
            └── pick() برای گروه‌های select     (سریع‌ترین نود زنده)
 
-کشف / حذف خودکار (اختیاری)
-    ├── ./proxbox-cli discover --apply -> تست <=650ms SS/V2Ray -> بلوک discovered:
-    └── ./proxbox-cli prune            -> حذف مرده/>650ms -> بازسازی proto-* + reload
+کشف (اختیاری)
+    └── ./proxbox-cli discover --apply -> تست <=650ms SS/V2Ray -> بلوک discovered:
 ```
 
 نکته‌ی کلیدی: **لیسنرها مستقیماً به یک گروه پروکسی وصل‌اند** (فیلد
@@ -191,7 +187,6 @@ proxbox/
 │   ├── protocols.py           ← پارسر لینک‌های اشتراک (ss/vmess/vless/reality/…)
 │   ├── fastest.py             ← سیاست سریع‌ترین سرور، سقف سخت 650ms، رتبه‌بندی
 │   ├── discovery.py           ← کشف رایگان Shadowsocks/V2Ray + نویسنده‌ی بلوک discovered:
-│   ├── prune.py               ← حذف خودکار نودهای مرده/تایم‌اوت/>650ms
 │   ├── controller.py          ← کلاینت REST API mihomo
 │   ├── views.py               ← نمای مشترک کانفیگ: نود فعلی + سرعت (ms)
 │   ├── updater.py             ← موتور بروزرسانی خودکار (git pull + نصب مجدد)
@@ -433,15 +428,10 @@ subscriptions:
 | `slower_margin_ms` | int | `50` | حداقل بهبود لازم برای جایگزینی یک نود زنده |
 | `watchdog_minutes` | int | `2` | بازه‌ی کران برای جایگزینی سرور مرده/کند |
 
-### ۶.۴ب `prune:` و `discovery:` — حذف خودکار و کشف رایگان
+### ۶.۴ب `discovery:` — کشف رایگان
 
 | فیلد | نوع | پیش‌فرض | معنی |
 |---|---|---|---|
-| `prune.enabled` | bool | `true` | حذف نودهای قطعی مرده/تایم‌اوت/`>650ms` از کش providerها |
-| `prune.after_refresh` / `after_run` / `after_test` | bool | `true` | اجرای خودکار حذف پس از رفرش منابع، اجرای فرمان یا تست سلامت |
-| `prune.min_failures` | int | `1` | تعداد خطاهای تایم‌اوت تأییدشده برای حذف نود |
-| `prune.max_remove_percent` | int | `0` | سقف ایمنی اختیاری در هر منبع (`0` = بدون سقف) |
-| `prune.max_delay_ms` | int | `650` | حذف نودهای اندازه‌گیری‌شده‌ی کندتر از این مقدار؛ سقف سخت **650ms** |
 | `discovery.enabled` | bool | `true` | فعال‌بودن کشف رایگان Shadowsocks / V2Ray |
 | `discovery.max_ms` | int | `650` | بیشترین تأخیر TCP قابل‌قبول؛ سقف سخت **650ms** (کمتر مجاز) |
 | `discovery.limit` | int | `12` | بیشترین سرور پذیرفته‌شده برای هر خانواده |
@@ -566,9 +556,8 @@ VLESS/VMess را پوشش می‌دهد و `socks`/`mixed` برچسب استخر
   و mihomo را reload می‌کند، provider انتخابی را health-check و رتبه‌بندی
   سریع‌ترین را تازه می‌کند. کار در پس‌زمینه اجرا می‌شود و مرورگر وضعیت را از
   `/api/refresh/status` می‌پرسد؛
-- پنل‌های حذف خودکار و کشف رایگان با وضعیت زنده، دکمه‌های **Prune now / Dry
-  run / Health check** و **Discover & apply / Probe only** که به `/api/prune`،
-  `/api/discovery` و `/api/discovery/status` وصل‌اند.
+- پنل کشف رایگان با وضعیت زنده و دکمه‌های **Discover & apply / Probe only**
+  که به `/api/discovery` و `/api/discovery/status` وصل‌اند.
 
 | فیلد | پیش‌فرض | معنی |
 |---|---|---|
@@ -578,9 +567,9 @@ VLESS/VMess را پوشش می‌دهد و `socks`/`mixed` برچسب استخر
 
 API: `GET /api/servers[?protocol=x&include_dead=1]`، `POST /api/refresh` با JSON
 `{"protocol":"all"}`، `GET /api/refresh/status?job=ID`،
-`GET|POST /api/prune`، `GET|POST /api/discovery`،
+`GET|POST /api/discovery`،
 `GET /api/discovery/status`، `GET /healthz`. پاسخ `/api/servers` شامل
-`total_servers`، `all_servers`، `hidden_dead`، `include_dead`، `prune` و
+`total_servers`، `all_servers`، `hidden_dead`، `include_dead` و
 `discovery` است.
 
 ### ۶.۵د `layers:` و `chain_layers:` — لایه‌های رایگان انتقال
@@ -900,8 +889,7 @@ git -c http.proxy=socks5h://127.0.0.1:2081 clone https://github.com/org/repo.git
 | `maintain` (`watchdog`) | `[--refresh] [--all] [--dry-run] [--quiet] [--json]` | اجرای فوری سیاست پرسرعت‌ترین: جایگزینی نود مرده در select و تست دوباره‌ی url-test/fallback |
 | `update` | `[--quiet] [--offline]` | رفرش منابع، رفرش providerها، انتخاب دوباره‌ی سریع‌ترین نودهای زنده؛ `--offline` فقط کش |
 | `protocols` | `[--test] [--json]` | تعداد نود هر پروتکل + سریع‌ترین نود/ms |
-| `web` | `[--host H] [--port N]` | پنل وب Django: پروتکل‌ها/سرورهای زنده + ms (کمترین اول)، پنهان‌بودن سرورهای مرده به‌صورت پیش‌فرض، دکمه‌های رفرش/حذف/کشف، ID برای `./px`/`./sx`/proxychains4 |
-| `prune` | `[--dry-run] [--healthcheck] [--no-reload] [--no-artifacts] [--timeout S] [--json]` | حذف نودهای قطعی مرده/تایم‌اوت/`>650ms` از کش providerها و بازسازی مصنوعات |
+| `web` | `[--host H] [--port N]` | پنل وب Django: پروتکل‌ها/سرورهای زنده + ms (کمترین اول)، پنهان‌بودن سرورهای مرده به‌صورت پیش‌فرض، دکمه‌های رفرش/کشف، ID برای `./px`/`./sx`/proxychains4 |
 | `discover` (`discovery`) | `[--apply] [--dry-run] [--status] [--kind KIND] [--max-ms N] [--limit N] [--timeout S] [--workers N] [--json]` | تست منابع رایگان Shadowsocks/V2Ray (`<=650ms`) و ذخیره‌ی اختیاری در `discovered:` |
 | `layers` | `[--json] [--test] [--start NAME] [--stop NAME]` | نقطه‌ی اتصال Tor/DNS/V2Ray، پورت باز، ms، کانفیگ‌های ترکیبی |
 | `selftest` | `[--quick] [--json] [--limit N]` | منابع + پروتکل‌ها + لایه‌ها + IP خروجی/ms همه‌ی کانفیگ‌ها |
@@ -1044,17 +1032,14 @@ task1-eu	1081	2081
 
 اول یک فایل تولیدی جدید را این‌جا اضافه کن، بعد در `configgen.py` استفاده کن.
 
-### `discovery.py` / `prune.py` / `fastest.py`
+### `discovery.py` / `fastest.py`
 
 - `discovery.status(settings)`، `run_discovery(settings, ...)`،
   `discover_section(...)`، `apply_discovery(result, settings_path=None)` —
   کشف رایگان Shadowsocks/V2Ray، تست TCP، سقف 650ms و به‌روزرسانی امن بلوک
   مدیریت‌شده‌ی `discovered:` با حفظ کامنت‌ها.
-- `prune.run_prune(settings, controller, ...)`، `summary_text(stats)` — حذف
-  نودهای قطعی مرده/تایم‌اوت/`>650ms`، بازسازی providerهای پروتکل، کانفیگ‌های
-  runtime و مصنوعات سریع‌ترین، و reload خودکار mihomo.
 - `fastest` — سقف سخت 650ms، رتبه‌بندی سریع‌ترین نودها و سیاست تعمیر مشترک بین
-  `fastest`، `maintain`، `prune` و تولید کانفیگ.
+  `fastest`، `maintain` و تولید کانفیگ.
 
 ### `settings.py`
 
@@ -1265,7 +1250,6 @@ sha256sum bin/mihomo | awk '{print $1}' > bin/mihomo.sha256
 ./proxbox-cli sources
 ./proxbox-cli autoupdate
 ./proxbox-cli layers
-./proxbox-cli prune --dry-run
 ./proxbox-cli discover --status
 ./px 1 curl -s https://api.ipify.org
 ./sx 1 curl -s https://api.ipify.org
@@ -1291,7 +1275,7 @@ sha256sum bin/mihomo | awk '{print $1}' > bin/mihomo.sha256
 | برنامه‌ی UDP-محور کار نمی‌کند | proxychains UDP ندارد؛ از SOCKS5 بومی با `sx` استفاده کن |
 | سرورهای مرده در پنل دیده نمی‌شوند | رفتار پیش‌فرض است؛ تیک **Show dead servers** را بزن یا `/api/servers?include_dead=1` را صدا بزن |
 | یک منبع کشف خطا می‌دهد | ورودی‌های قبلی حفظ می‌شوند؛ با `./proxbox-cli discover --status` یا `--json` خطای منابع را ببین |
-| سرعت هیچ‌وقت از 650ms بیشتر نمی‌شود | سیاست سخت پروژه است؛ `fastest.max_delay_ms`، `prune.max_delay_ms` و `discovery.max_ms` به 650ms محدود می‌شوند |
+| سرعت هیچ‌وقت از 650ms بیشتر نمی‌شود | سیاست سخت پروژه است؛ `fastest.max_delay_ms` و `discovery.max_ms` به 650ms محدود می‌شوند |
 
 ### لاگ‌ها
 
@@ -1376,12 +1360,10 @@ source ./aliases.sh && px5 curl -s https://api.ipify.org
 curl --socks5-hostname 127.0.0.1:2085 https://api.ipify.org
 curl -x http://127.0.0.1:1085 https://api.ipify.org
 
-# کشف رایگان + حذف خودکار + فیلتر مرده‌ها
+# کشف رایگان + فیلتر مرده‌ها
 ./proxbox-cli discover --status
 ./proxbox-cli discover --apply          # تست SS/V2Ray رایگان <=650ms و ذخیره
 ./proxbox-cli discover --kind v2ray --apply
-./proxbox-cli prune --dry-run
-./proxbox-cli prune
 ./proxbox-cli web                       # ردیف‌های مرده پنهان؛ تیک Show dead servers
 
 # توسعه

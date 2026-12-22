@@ -23,7 +23,7 @@ live in `README.en.md`; here we only follow the practical path.
 6. If you ran it with sudo: installed and enabled the systemd unit (auto-start on boot).
 7. Started mihomo, downloaded every free source in `settings.yaml` (twenty-six
    by default, including extra Shadowsocks/V2Ray pools), aggregated the
-   per-protocol providers, ran automatic dead/`>650ms` pruning and a smoke test.
+   per-protocol providers, and ran a smoke test.
 
 If you have not installed yet: `./install.sh` (or `sudo ./install.sh`).
 
@@ -124,23 +124,20 @@ With `layers.tor.enabled: auto` (the default) and Tor running on `:9050`,
 port and with its own ms in `configs`. Layers that are not installed are skipped
 safely. See README section 16 for the port table and layer setup.
 
-### Step 3c — free discovery, automatic pruning, and dashboard filter
+### Step 3c — free discovery and dashboard filter
 
-Discover free Shadowsocks / V2Ray servers from the configured public sources,
-or prune dead/`>650ms` nodes manually:
+Discover free Shadowsocks / V2Ray servers from the configured public sources:
 
 ```bash
 ./proxbox-cli discover --status      # configured sources and applied counts
 ./proxbox-cli discover --apply       # fetch/probe <=650ms servers and save them
 ./proxbox-cli discover --dry-run     # probe only, do not modify settings
-./proxbox-cli prune --dry-run        # preview dead/timeout/>650ms cleanup
-./proxbox-cli prune                  # clean provider caches now
 ```
 
 Accepted discovery results are stored in the managed `discovered:` block of
 `settings.yaml`, merged into `static_proxies` at load time, and loaded on the
 next config regeneration. The Django dashboard (`./proxbox-cli web`) exposes
-discover/prune buttons and hides dead servers by default; tick **Show dead
+discover buttons and hides dead servers by default; tick **Show dead
 servers** or request `/api/servers?include_dead=1` to include them.
 
 ## Step 4 — manual node selection (select group)
@@ -169,7 +166,6 @@ switched; `url-test` groups pick the best node themselves.)
 | Save the offline seed cache | `./proxbox-cli seed --export --limit 80` |
 | Re-test latency now | `./proxbox-cli configs --refresh` |
 | Replace dead/slow nodes now | `./proxbox-cli maintain` |
-| Prune dead/timeout/>650ms nodes | `./proxbox-cli prune` (automatic after refresh/run/test) |
 | Discover free Shadowsocks/V2Ray | `./proxbox-cli discover --apply` |
 | Show discovery source status | `./proxbox-cli discover --status` |
 | Refresh subscription now | `./proxbox-cli update` |
@@ -258,7 +254,7 @@ symlinks and the PATH block it added.
 ./install.sh --update | --refresh | --check-update | --shims-only          ← update
 ./update.sh [--check|--stash]                                              ← self-update
 ./proxbox-cli  setup|start|stop|restart|status|configs|list|switch|pick|update|upgrade|shims|test|run|sources|doctor|where
-./proxbox-cli  prune|discover|protocols|layers|selftest|web
+./proxbox-cli  discover|protocols|layers|selftest|web
 proxychains4 -f runtime/proxychains/<task>.conf <command>   ← final usage (any directory)
 px <task|port|index> <command>   |   sx <task|port|index> <command>
 ```

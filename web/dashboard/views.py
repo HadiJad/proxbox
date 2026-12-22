@@ -47,7 +47,6 @@ _JOBS: dict[str, dict] = {}
 _JOB_ORDER: list[str] = []
 _ACTIVE_JOB: str | None = None
 _MAX_JOBS = 30
-_LAST_PRUNE: dict | None = None
 _LAST_DISCOVERY: dict | None = None
 
 
@@ -65,24 +64,6 @@ def _controller(settings: dict) -> Controller:
         general["controller_port"],
         general["controller_secret"],
     )
-
-
-def _prune_status(settings: dict) -> dict:
-    pr = settings.get("prune") or {}
-    max_delay = int(pr.get("max_delay_ms") or 650)
-    if max_delay <= 0 or max_delay > 650:
-        max_delay = 650
-    return {
-        "enabled": bool(pr.get("enabled", True)),
-        "after_refresh": bool(pr.get("after_refresh", True)),
-        "after_run": bool(pr.get("after_run", True)),
-        "after_test": bool(pr.get("after_test", True)),
-        "min_failures": int(pr.get("min_failures") or 1),
-        "max_delay_ms": max_delay,
-        "max_remove_percent": int(pr.get("max_remove_percent") or 0),
-        "last": _LAST_PRUNE,
-        "endpoint": "/api/prune",
-    }
 
 
 def _discovery_status(settings: dict) -> dict:
@@ -321,7 +302,6 @@ def _build_payload(
         "hidden_dead": 0 if include_dead else len(dead),
         "include_dead": include_dead,
         "tasks": tasks,
-        "prune": _prune_status(settings),
         "discovery": _discovery_status(settings),
     }
 
@@ -488,7 +468,6 @@ def _run_refresh(job_id: str, protocol: str) -> None:
         mihomo_ok = False
         updated: list[str] = []
         healthchecked: list[dict] = []
-        prune_result: dict | None = None
         try:
             controller = _controller(settings)
             try:
@@ -535,32 +514,6 @@ def _run_refresh(job_id: str, protocol: str) -> None:
                     )
                     _step(job, f"health-check failed for {provider}: {exc}")
 
-            # Automatic dead/timed-out pruning after the refresh health-checks.
-            global _LAST_PRUNE
-            try:
-                from proxbox.prune import run_prune, summary_text
-
-                prune_result = run_prune(
-                    settings,
-                    controller,
-                    trigger="refresh",
-                    timeout=15,
-                    write_artifacts=True,
-                )
-                _LAST_PRUNE = prune_result
-                _step(job, summary_text(prune_result))
-                if prune_result.get("ok") and prune_result.get("removed"):
-                    for item in prune_result.get("sources") or []:
-                        if item.get("removed"):
-                            _step(
-                                job,
-                                f"pruned {item.get('removed')} dead node(s) from "
-                                f"{item.get('name')} "
-                                f"({item.get('before')} → {item.get('after')})",
-                            )
-            except Exception as exc:  # noqa: BLE001
-                _step(job, f"auto-prune skipped: {exc}")
-
             if protocol == "all":
                 try:
                     nodes = fastest_policy.collect_nodes(controller)
@@ -602,7 +555,6 @@ def _run_refresh(job_id: str, protocol: str) -> None:
             "updated_providers": updated,
             "healthchecked": healthchecked,
             "mihomo": mihomo_ok,
-            "prune": prune_result,
         }
         with _JOB_LOCK:
             job["result"] = result
@@ -689,57 +641,7 @@ def api_refresh_status(request: HttpRequest) -> JsonResponse:
         return JsonResponse({"ok": True, "job": _job_snapshot(job)})
 
 
-# ----------------------------------------------------------- prune / discovery
-
-
-def api_prune(request: HttpRequest) -> JsonResponse:
-    """GET: prune status.  POST {dry_run?, healthcheck?}: prune dead nodes now."""
-    global _LAST_PRUNE
-    try:
-        settings = load_settings()
-    except Exception as exc:  # noqa: BLE001
-        return JsonResponse({"ok": False, "error": str(exc)}, status=500)
-    if request.method == "GET":
-        return JsonResponse(
-            {"ok": True, "prune": _prune_status(settings)},
-            json_dumps_params={"ensure_ascii": False},
-        )
-    if request.method != "POST":
-        return HttpResponseNotAllowed(["GET", "POST"])
-    try:
-        body = json.loads(request.body.decode("utf-8") or "{}")
-    except (ValueError, UnicodeDecodeError):
-        body = {}
-    dry_run = bool(body.get("dry_run") or body.get("dryRun"))
-    healthcheck = bool(body.get("healthcheck"))
-    try:
-        controller = _controller(settings)
-    except Exception:  # noqa: BLE001
-        controller = None
-    from proxbox.prune import run_prune
-
-    try:
-        stats = run_prune(
-            settings,
-            controller,
-            trigger="manual",
-            dry_run=dry_run,
-            healthcheck=healthcheck,
-            timeout=None,
-            respect_enabled=False,
-        )
-    except Exception as exc:  # noqa: BLE001
-        return JsonResponse({"ok": False, "error": str(exc)}, status=500)
-    if not dry_run:
-        _LAST_PRUNE = stats
-    return JsonResponse(
-        {
-            "ok": bool(stats.get("ok")),
-            "prune": stats,
-            "summary": _prune_status(settings),
-        },
-        json_dumps_params={"ensure_ascii": False},
-    )
+# --------------------------------------------------------------- discovery
 
 
 def api_discovery_status(request: HttpRequest) -> JsonResponse:

@@ -10,8 +10,7 @@ subscription, plus ready-made **proxychains4** configs — one per task.
 > **New in 1.1:** global `proxychains4`/`px`/`sx`/`proxbox` commands (run from
 > any directory, including `~/proxybox/proxychains4`), latency in **ms** in
 > every config view, a self-updater (`./update.sh`), free Shadowsocks / V2Ray
-> discovery, automatic dead/`>650ms` pruning, and a dashboard that hides dead
-> servers by default.
+> discovery, and a dashboard that hides dead servers by default.
 
 ---
 
@@ -204,11 +203,10 @@ proxbox/
 | `./proxbox-cli update --offline` | reload cached/seed providers without downloading |
 | `./proxbox-cli protocols` | per-protocol node counts + fastest measured latency (ms) |
 | `./proxbox-cli protocols --test` | re-run health checks, then show the fastest per protocol |
-| `./proxbox-cli web` | Django dashboard on port 8009: every live protocol/server + ms (lowest first), dead servers hidden by default, refresh/prune/discover controls |
+| `./proxbox-cli web` | Django dashboard on port 8009: every live protocol/server + ms (lowest first), dead servers hidden by default, refresh/discover controls |
 | `./web.sh` | same dashboard (global command after install: `proxbox-web`) |
 | `./proxbox-cli layers` | Tor / DNS tunnel / V2Ray: endpoint, open port, ms |
 | `./proxbox-cli layers --start tor` | run `layers.tor.start_command` |
-| `./proxbox-cli prune` | remove confirmed dead/timed-out/`>650ms` servers from provider caches (`--dry-run`, `--json`) |
 | `./proxbox-cli discover --status` | configured free Shadowsocks / V2Ray discovery sources and applied counts |
 | `./proxbox-cli discover --apply` | fetch/probe free Shadowsocks / V2Ray sources (`<=650ms`), save the fastest results, rebuild configs |
 | `./proxbox-cli discover --kind shadowsocks` | limit discovery to `shadowsocks` or `v2ray` (aliases: `ss`, `vless`, `vmess`, `all`) |
@@ -284,7 +282,7 @@ ports are 1101-1114 (mixed) and 2101-2114 (SOCKS5).
 Run `./proxbox-cli web` or `./web.sh` → `http://SERVER_IP:8009/`.
 The dashboard hides dead servers by default; tick **Show dead servers** (or
 pass `?include_dead=1` to `/api/servers`) to include them. The buttons refresh
-all sources (or one protocol), prune dead/`>650ms` nodes and discover free
+all sources (or one protocol) and discover free
 Shadowsocks / V2Ray servers in the background; the ID column is the same ID
 used by `./px ID` / `./sx ID`.
 
@@ -326,14 +324,9 @@ slipstream, or a local xray/v2ray SOCKS inbound).
 | `slower_margin_ms` | minimum improvement (ms) before replacing a live node |
 | `watchdog_minutes` | cron interval for dead/slow replacement (default 2) |
 
-### `prune` and `discovery` — automatic cleanup and free-server discovery
+### `discovery` — free-server discovery
 | Field | Meaning |
 |---|---|
-| `prune.enabled` | remove confirmed dead/timeout/`>650ms` nodes (default `true`) |
-| `prune.after_refresh` / `after_run` / `after_test` | run pruning automatically after refresh, command exit, or health test |
-| `prune.min_failures` | confirmed timeout history entries required before deleting a node |
-| `prune.max_remove_percent` | optional per-source safety cap (`0` = no cap) |
-| `prune.max_delay_ms` | remove measured nodes slower than this (hard ceiling 650ms; lower allowed) |
 | `discovery.enabled` | enable free discovery (default `true`) |
 | `discovery.max_ms` | maximum accepted TCP latency (default/cap **650ms**, lower allowed) |
 | `discovery.limit` | maximum accepted servers per family (default 12) |
@@ -711,7 +704,7 @@ Everything else is generated locally by `setup --offline`. Free nodes expire,
 so treat seeds as a starting cache and refresh them whenever the machine is
 online.
 
-## 17) Free discovery, automatic pruning, and dashboard dead-server filter
+## 17) Free discovery and dashboard dead-server filter
 
 ### Free Shadowsocks / V2Ray discovery
 
@@ -744,24 +737,12 @@ configured source counts, applied counts, limits and the last run result, with
 `POST /api/discovery`. Status is available from `GET /api/discovery/status` and
 the `/api/servers` payload.
 
-### Automatic dead / `>650ms` pruning
+### Hard latency policy
 
 The hard latency policy is **650ms**: dead nodes and servers slower than 650ms
-are never considered usable. `prune:` controls automatic cleanup after source
-refresh, command runs, and health tests (`min_failures`, optional
-`max_remove_percent`, and `max_delay_ms` clamped to 650ms). Untested nodes are
-kept. Pruning rewrites source provider caches, rebuilds protocol providers,
-`runtime/fastest.*`, mihomo configs and reloads mihomo automatically.
-
-```bash
-./proxbox-cli prune                 # remove dead/timed-out/>650ms nodes now
-./proxbox-cli prune --dry-run       # preview only
-./proxbox-cli prune --healthcheck   # run a fresh health test first
-./proxbox-cli maintain              # repair fastest-node policy in select groups
-```
-
-The dashboard exposes `GET /api/prune` and `POST /api/prune`
-(`{"dry_run": true}` or `{"healthcheck": true}`) with live status.
+are never considered usable (`fastest.max_delay_ms` is clamped to 650ms, and
+`discovery.max_ms` likewise). `./proxbox-cli maintain` repairs select groups
+that are using dead or slow servers.
 
 ### Dashboard dead-server filter
 

@@ -18,7 +18,6 @@ Commands:
     run TASK -- CMD  execute a command through proxychains4 for a task
     list-sources     preview what the subscription currently contains
     protocols        show per-protocol node counts + fastest ms (v2ray/socks/mixed included)
-    prune            remove confirmed dead/timed-out servers from provider caches
     discover         find free low-ms Shadowsocks/V2Ray servers from public sources
     web              run the Django dashboard (all protocols + ms, port 8009)
     doctor           full health/environment check
@@ -235,20 +234,7 @@ def _latency_sort_key(row: dict) -> tuple:
     return (2, 0)
 
 
-def _print_prune_discovery_status(s: dict) -> None:
-    pr = s.get("prune") or {}
-    states = (
-        f"after_refresh={'on' if pr.get('after_refresh', True) else 'off'}, "
-        f"after_run={'on' if pr.get('after_run', True) else 'off'}, "
-        f"after_test={'on' if pr.get('after_test', True) else 'off'}"
-    )
-    print(
-        f"{BOLD}Auto-prune (dead/timeout/>650ms){END}: "
-        f"{'enabled' if pr.get('enabled', True) else 'disabled'} "
-        f"({states}, min_failures={pr.get('min_failures', 1)}, "
-        f"max_delay_ms={pr.get('max_delay_ms', 650)}ms) "
-        "— remove now: ./proxbox-cli prune --dry-run"
-    )
+def _print_discovery_summary(s: dict) -> None:
     try:
         from . import discovery
 
@@ -289,7 +275,7 @@ def cmd_status(args) -> None:
         print(f"  systemd : {st.stdout.strip()}")
     else:
         print(f"  process : {'running (pid ' + MIHOMO_PID.read_text().strip() + ')' if pid_alive() else 'stopped'}")
-    _print_prune_discovery_status(s)
+    _print_discovery_summary(s)
     if not snap.get("ok"):
         warn(f"controller unavailable ({snap.get('error')}) — latency shows ms n/a")
     info("id = config index (use with px/sx) — sorted by latency (ms), fastest first")
@@ -451,9 +437,6 @@ def cmd_fastest(args) -> None:
         fastest_policy.write_fastest(all_nodes, s, limit=s["fastest"]["top_n"])
     except Exception as e:  # noqa: BLE001
         warn(f"could not write fastest artifacts: {e}")
-
-    if getattr(args, "refresh", False):
-        _maybe_prune(s, "test", c, quiet=True)
 
     task = None
     nodes = all_nodes
@@ -652,90 +635,6 @@ def cmd_maintain(args) -> None:
     info(f"ranking: {stats.get('artifacts', {}).get('txt', FASTEST_TXT)}")
 
 
-def _maybe_prune(
-    s: dict,
-    trigger: str,
-    c: Controller | None = None,
-    *,
-    quiet: bool = True,
-    healthcheck: bool = False,
-) -> dict | None:
-    """Run automatic dead-node pruning; never break the calling command."""
-    try:
-        from .prune import run_prune
-
-        stats = run_prune(
-            s,
-            c,
-            trigger=trigger,
-            healthcheck=healthcheck,
-            timeout=15,
-        )
-        if not quiet:
-            from .prune import summary_text
-
-            info(summary_text(stats))
-        return stats
-    except Exception as exc:  # noqa: BLE001
-        if not quiet:
-            warn(f"auto-prune skipped: {exc}")
-        return None
-
-
-def cmd_prune(args) -> None:
-    """Remove confirmed dead/timed-out nodes and refresh runtime artifacts."""
-    s = load_settings(getattr(args, "settings", None))
-    c = None
-    try:
-        c = controller(s)
-    except Exception:  # noqa: BLE001
-        c = None
-    from .prune import run_prune, summary_text
-
-    stats = run_prune(
-        s,
-        c,
-        settings_path=getattr(args, "settings", None),
-        trigger="manual",
-        dry_run=bool(getattr(args, "dry_run", False)),
-        healthcheck=bool(getattr(args, "healthcheck", False)),
-        reload=not bool(getattr(args, "no_reload", False)),
-        write_artifacts=not bool(getattr(args, "no_artifacts", False)),
-        timeout=getattr(args, "timeout", None),
-        respect_enabled=False,
-    )
-    if getattr(args, "json", False):
-        print(json.dumps(stats, ensure_ascii=False, indent=2))
-        return
-    if stats.get("skipped"):
-        info(summary_text(stats))
-        return
-    if not stats.get("ok"):
-        fail(summary_text(stats))
-        sys.exit(1)
-    if stats.get("dry_run"):
-        info(summary_text(stats))
-    elif stats.get("removed"):
-        ok(summary_text(stats))
-    else:
-        info(summary_text(stats))
-    for item in stats.get("sources") or []:
-        if item.get("removed"):
-            info(
-                f"  {item['name']}: {item['before']} → {item['after']} "
-                f"(-{item['removed']}{', capped' if item.get('capped') else ''})"
-            )
-    for err in stats.get("errors") or []:
-        warn(str(err))
-    if getattr(args, "healthcheck", False):
-        info(
-            f"health-checked {len(stats.get('healthcheck', {}).get('providers') or [])} "
-            "provider(s)"
-        )
-    info("dead/timed-out/>650ms nodes are pruned automatically after refresh/run/test:")
-    info("  settings.yaml: prune.enabled / after_refresh / after_run / after_test / max_delay_ms")
-
-
 def cmd_discover(args) -> None:
     """Find free low-ms Shadowsocks / V2Ray servers from public sources."""
     s = load_settings(getattr(args, "settings", None))
@@ -908,9 +807,6 @@ def cmd_update(args) -> None:
             fail(str(e))
             sys.exit(1)
 
-    # automatic dead/timed-out pruning after source refresh/reload
-    _maybe_prune(s, "refresh", c, quiet=not quiet)
-
     # automatic part of the policy: lowest-ms nodes + replace dead servers
     stats = fastest_policy.maintain(
         s, c=c, quiet=True, force_all=True, timeout=10, refresh=False
@@ -969,7 +865,7 @@ def cmd_sources(args) -> None:
             ms = f"{DIM}ms n/a{END}"
         print(f"  {name:<16} {count:>5} nodes   fastest {ms}")
 
-    info("force a refresh now: ./proxbox-cli update   (auto-prunes dead nodes after refresh)")
+    info("force a refresh now: ./proxbox-cli update")
     info("free low-ms discovery: ./proxbox-cli discover --apply  (Shadowsocks / V2Ray)")
     info("full ranking with ms: ./proxbox-cli fastest   |   all configs: ./proxbox-cli configs")
     info("protocol view: ./proxbox-cli protocols          |   layers: ./proxbox-cli layers")
@@ -1129,7 +1025,6 @@ def cmd_protocols(args) -> None:
                 c.provider_healthcheck(name, timeout=30)
             except ControllerError:
                 pass
-        _maybe_prune(s, "test", c, quiet=True)
 
     rows = []
     for name in names:
@@ -1165,7 +1060,6 @@ def cmd_protocols(args) -> None:
             "falling back to DIRECT (add a live node or refresh sources)"
         )
     info("free v2ray/socks/mixed families are included (proto-v2ray, proto-socks, proto-mixed)")
-    info("dead/timed-out nodes are auto-pruned after health tests: ./proxbox-cli prune --dry-run")
     info("standalone configs are included in: ./proxbox-cli configs")
     info("re-test now: ./proxbox-cli protocols --test")
     info("raw ranking: ./proxbox-cli fastest")
@@ -1520,7 +1414,6 @@ def cmd_test(args) -> None:
         except Exception as e:  # noqa: BLE001
             elapsed = int((time.monotonic() - started) * 1000)
             print(f"{BOLD}{t['name']}{END} (:{t['port']}) : {RED}FAILED{END} ({elapsed}ms) — {e}")
-    _maybe_prune(s, "test", quiet=False)
     info("these IPs must differ from the direct IP above")
     info("node latency (ms) per task: ./proxbox-cli configs")
 
@@ -1556,13 +1449,6 @@ def cmd_run(args) -> None:
         code = int(proc.returncode)
     except KeyboardInterrupt:
         code = 130
-    # Automatic dead/timed-out pruning after the run (and after its exit).
-    try:
-        from .prune import run_prune
-
-        run_prune(s, controller(s), trigger="run", timeout=15)
-    except Exception:  # noqa: BLE001
-        pass
     sys.exit(code)
 
 
@@ -1647,16 +1533,13 @@ def cmd_doctor(args) -> None:
         return ", ".join(detail)
     check("layers (optional)", _layers, critical=False)
 
-    def _prune_discovery():
+    def _discovery():
         from . import discovery
 
-        pr = s.get("prune") or {}
         st = discovery.status(s)
         ss = st.get("shadowsocks") or {}
         v2 = st.get("v2ray") or {}
         return (
-            f"prune={'on' if pr.get('enabled', True) else 'off'} "
-            f"(refresh/run/test, dead/timeout/{pr.get('max_delay_ms', 650)}ms); "
             f"discovery={'on' if st.get('enabled') else 'off'} "
             f"max_ms={st.get('max_ms')} — "
             f"shadowsocks={ss.get('configured_sources', 0)} sources "
@@ -1664,7 +1547,7 @@ def cmd_doctor(args) -> None:
             f"v2ray={v2.get('configured_sources', 0)} sources "
             f"({v2.get('applied', 0)} applied)"
         )
-    check("auto-prune + free discovery", _prune_discovery, critical=False)
+    check("free discovery", _discovery, critical=False)
 
     check("proxychains4 installed", lambda: (
         "found" if shutil.which("proxychains4")
@@ -1732,9 +1615,9 @@ def cmd_web(args) -> None:
         ok(f"dashboard: http://{host}:{port}/")
     info(
         "bind: " + host + f":{port}  "
-        "(API: /api/servers, /api/refresh, /api/prune, /api/discovery, /healthz)"
+        "(API: /api/servers, /api/refresh, /api/discovery, /healthz)"
     )
-    info("dashboard shows protocols/servers with ms, auto-prune and discovery controls.")
+    info("dashboard shows protocols/servers with ms and discovery controls.")
     info("Ctrl+C stops the web server; mihomo keeps running.")
     cmd = [sys.executable, str(manage), "runserver", f"{host}:{port}", "--noreload"]
     try:
@@ -1801,10 +1684,9 @@ def _help_epilog() -> str:
 QUICK START
   ./proxbox-cli setup          # download sources -> runtime/providers/*.yaml + build runtime/
   ./proxbox-cli start          # start mihomo
-  ./proxbox-cli status         # task ports/nodes/ms + prune/discovery summary
+  ./proxbox-cli status         # task ports/nodes/ms + discovery summary
   ./proxbox-cli configs        # every config + current node + latency (ms)
   ./proxbox-cli protocols      # v2ray/vless/vmess/reality/socks/mixed/... + fastest ms
-  ./proxbox-cli prune          # remove confirmed dead/timed-out/>650ms nodes (also automatic)
   ./proxbox-cli discover --apply  # find free low-ms Shadowsocks / V2Ray servers
   ./proxbox-cli web            # Django dashboard (dead servers hidden by default) on :8009
   ./proxbox-cli layers         # Tor/DNS/V2Ray layers + chains (optional)
@@ -1844,8 +1726,8 @@ WEB DASHBOARD  (Django, default :8009)
   The page lists every live protocol/server with ms (lowest first), hides dead
   servers by default (opt in with the "show dead" filter or ?include_dead=1 on
   the API), shows task IDs for ./px / ./sx / proxychains4, and has refresh-all /
-  refresh-protocol / prune-dead / discover-free buttons (background job + live
-  status). APIs: /api/servers, /api/refresh, /api/refresh/status, /api/prune,
+  refresh-protocol / discover-free buttons (background job + live
+  status). APIs: /api/servers, /api/refresh, /api/refresh/status,
   /api/discovery, /api/discovery/status, /healthz.
 
 SELF-UPDATE  (keeps settings.yaml and runtime/providers/)
@@ -1864,10 +1746,8 @@ FASTEST SERVERS  (always lowest ms first — the same policy as the auto part)
   ./proxbox-cli fastest --pick task2-fastest --index 1   # pin rank #1 (fastest)
   ./proxbox-cli fastest --best-all        # pin every select group to its fastest
   ./proxbox-cli maintain                  # replace dead/slow servers right now
-  ./proxbox-cli prune                     # delete dead/timed-out servers from caches
-  ./proxbox-cli prune --dry-run --json    # preview only (auto after refresh/run/test)
   hard policy: never use dead servers or servers above 650ms (lower allowed;
-  0/>650 config values clamp to 650ms); auto-prune removes them.
+  0/>650 config values clamp to 650ms).
   ./proxbox-cli maintain --all --dry-run  # preview the fastest-node switches
   ranking files: runtime/fastest.txt (human) | runtime/fastest.yaml (mihomo)
   auto: `autoupdate --install` refreshes sources + runs the watchdog every
@@ -1893,14 +1773,6 @@ PROTOCOLS + LAYERS  (all free; combined configs are generated automatically)
     proto-trojan, proto-ss, proto-anytls, proto-tuic, proto-privoxy, proto-burp,
     proto-quic, proto-pac, proto-http, proto-socks5, proto-v2ray, proto-socks,
     proto-mixed (ports in `configs`)
-
-  automatic dead/slow-node cleanup (settings.yaml: prune.*):
-    after refresh (dashboard/update), run (run command exits) or health test
-    (test/protocols --test/fastest --refresh) confirmed timed-out nodes
-    (health history delay <= 0, min_failures) and measured servers above
-    max_delay_ms (hard cap 650ms) are removed from source caches; untested
-    nodes are kept. Configs/providers/fastest ranking rebuild and mihomo
-    reloads automatically. Manual: ./proxbox-cli prune [--dry-run]
 
   free endpoint discovery (settings.yaml: discovery.*):
     ./proxbox-cli discover --status     # configured sources + applied counts
@@ -2018,16 +1890,6 @@ SETTINGS.YAML REFERENCE  (the only file you normally edit)
     <name>.chain         [] | all task names (overrides chain_layers)
   chain_layers: []         e.g. [tor] = every task also gets a -via-tor config
 
-  prune:                   automatic dead/timed-out/>650ms node removal
-    enabled              true = automatic pruning active
-    after_refresh        prune after refresh (default true)
-    after_run            prune after `run` exits (default true)
-    after_test           prune after health tests (default true)
-    min_failures         failed history entries needed before removal (default 1)
-    max_delay_ms         remove measured nodes above this ms (hard cap 650;
-                         lower allowed, 0/>650 clamp to 650)
-    max_remove_percent   cap removed per source per run (0 = no cap)
-
   discovery:               free low-ms Shadowsocks / V2Ray discovery
     enabled, max_ms (hard cap 650), limit, timeout, workers
     shadowsocks_sources  public URLs / ss:// share links feeding the ss provider
@@ -2106,7 +1968,6 @@ MORE HELP
   ./proxbox-cli <command> -h        detailed options for one command
   ./proxbox-cli fastest -h          fastest-server list / interactive pick
   ./proxbox-cli maintain -h         dead/slow node replacement policy
-  ./proxbox-cli prune -h            automatic dead/timed-out/>650ms removal
   ./proxbox-cli discover -h         free Shadowsocks / V2Ray discovery
   ./px -h   /   ./sx -h             shortcut usage and task table
 """
@@ -2145,7 +2006,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             f"ProxBox v{__version__} — self-contained mihomo proxy manager.\n"
             "Auto-updating subscription sources + proxychains4/SOCKS5 helpers,\n"
-            "free Shadowsocks/V2Ray discovery, automatic dead/>650ms pruning, and a\n"
+            "free Shadowsocks/V2Ray discovery, and a\n"
             "self-contained Django dashboard behind stable mixed/SOCKS5 ports.\n"
             "Run `./proxbox-cli -h` or `./proxbox-cli help` for the full guide "
             "(tasks, settings, px/sx, shadowsocks, discovery)."
@@ -2184,9 +2045,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("restart", help="stop + start mihomo").set_defaults(func=cmd_restart)
     sub.add_parser(
         "status",
-        help="show service, mixed/socks port status, prune and discovery status",
+        help="show service, mixed/socks port status and discovery status",
         description="Show mihomo service/process, mixed/socks port status, "
-                    "auto-prune and free Shadowsocks/V2Ray discovery status, "
+                    "free Shadowsocks/V2Ray discovery status, "
                     "then every task port/node/latency (ms), sorted by ms.",
     ).set_defaults(func=cmd_status)
 
@@ -2197,9 +2058,9 @@ def build_parser() -> argparse.ArgumentParser:
                     "with latency in ms (lowest first, dead servers hidden by default with "
                     "an opt-in show-dead toggle), shows task IDs usable with ./px, "
                     "./sx and proxychains4, and offers buttons to refresh all sources or "
-                    "one protocol, prune dead nodes, and discover free Shadowsocks/V2Ray "
+                    "one protocol and discover free Shadowsocks/V2Ray "
                     "servers. APIs include /api/servers (pass include_dead=1 to include "
-                    "dead nodes), /api/refresh, /api/refresh/status, /api/prune, "
+                    "dead nodes), /api/refresh, /api/refresh/status, "
                     "/api/discovery, /api/discovery/status, /healthz. "
                     "Default bind: 0.0.0.0:8009 (settings.yaml: web.host/web.port).",
     )
@@ -2270,7 +2131,6 @@ def build_parser() -> argparse.ArgumentParser:
     up = sub.add_parser("update", help="refresh subscription sources now + reload mihomo providers",
                         description="Python downloads each source reliably, rewrites "
                                     "runtime/providers/*.yaml, reloads mihomo providers, "
-                                    "auto-prunes confirmed dead/timed-out/>650ms nodes, "
                                     "re-picks the fastest alive nodes (lowest ms) and "
                                     "replaces servers that died. To update ProxBox itself "
                                     "use: ./proxbox-cli upgrade")
@@ -2279,27 +2139,6 @@ def build_parser() -> argparse.ArgumentParser:
     up.add_argument("--offline", action="store_true",
                     help="reload cached/seed providers without downloading")
     up.set_defaults(func=cmd_update)
-    prp = sub.add_parser(
-        "prune",
-        help="remove confirmed dead/timed-out/>650ms servers from provider caches",
-        description="Inspect mihomo provider health history and remove nodes whose "
-                    "latest check timed out (delay <= 0 with prune.min_failures failures) "
-                    "or whose measured delay is above max_delay_ms (hard ceiling 650ms; "
-                    "dead or >650ms servers are never used). Untested nodes are preserved. "
-                    "Rebuilds protocol providers, runtime configs and fastest ranking, "
-                    "reloads mihomo, refreshes snapshot. Runs automatically after "
-                    "refresh/run/test unless disabled in settings.yaml prune.*. "
-                    "--dry-run previews counts without writing.",
-    )
-    prp.add_argument("--dry-run", action="store_true", help="only report what would be removed")
-    prp.add_argument("--healthcheck", action="store_true",
-                     help="health-check source providers first (slower, fresh history)")
-    prp.add_argument("--no-reload", action="store_true", help="do not reload mihomo providers/config")
-    prp.add_argument("--no-artifacts", action="store_true", help="skip fastest/snapshot artifacts")
-    prp.add_argument("--timeout", type=int, default=None, help="health-check timeout (seconds)")
-    prp.add_argument("--json", action="store_true", help="machine-readable output")
-    prp.set_defaults(func=cmd_prune)
-
     dsp = sub.add_parser(
         "discover",
         aliases=["discovery"],
@@ -2420,8 +2259,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Every protocol provider (v2ray/vless/vmess/reality, socks/socks5, "
                     "mixed, trojan, ss, hysteria2, anytls, tuic, http, privoxy, burp, "
                     "quic, pac) with cached node count and the fastest measured node. "
-                    "Standalone proto-* configs are listed by `configs`. --test "
-                    "auto-prunes dead/timed-out nodes afterwards.",
+                    "Standalone proto-* configs are listed by `configs`.",
     )
     pp.add_argument("--json", action="store_true", help="machine-readable output")
     pp.add_argument("--test", action="store_true", help="re-run health checks now")

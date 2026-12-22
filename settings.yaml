@@ -310,22 +310,6 @@ fastest:
   watchdog_minutes: 2              # cron: check/replace dead nodes every 2 min
 
 # ---------------------------------------------------------------------
-#  AUTOMATIC PRUNING — حذف خودکار سرورهای مرده/تایم‌اوت‌شده
-#  After refresh/run/health-test: nodes whose mihomo health history proves
-#  timeout (delay <= 0, at least min_failures failures) are removed from the
-#  source provider cache; untested nodes are kept. Per-protocol providers,
-#  mihomo config and fastest artifacts are rebuilt automatically.
-# ---------------------------------------------------------------------
-prune:
-  enabled: true
-  after_refresh: true
-  after_run: true
-  after_test: true
-  min_failures: 1
-  max_remove_percent: 0            # 0 = no cap; else cap removed nodes per source
-  max_delay_ms: 650                # also remove measured nodes slower than 650ms (hard cap)
-
-# ---------------------------------------------------------------------
 #  FREE LOW-MS DISCOVERY — کشف خودکار سرورهای رایگان Shadowsocks / V2Ray
 #  Fetches the public subscription URLs (or individual share links) below,
 #  parses Shadowsocks / V2Ray family servers, TCP-probes each candidate,

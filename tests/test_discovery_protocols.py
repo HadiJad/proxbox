@@ -10,7 +10,7 @@ from unittest import mock
 
 import yaml
 
-from proxbox import discovery, fetcher, prune
+from proxbox import discovery, fetcher
 from proxbox.fetcher import body_to_proxies
 from proxbox.protocols import parse_plain, parse_uri, protocol_matches
 from proxbox.settings import load_settings
@@ -30,250 +30,6 @@ VMESS_JSON = {
     "path": "/",
     "tls": "tls",
 }
-
-
-class PruneTests(unittest.TestCase):
-    def test_is_dead_only_confirmed_timeouts(self):
-        self.assertFalse(prune.is_dead({"name": "untested"}))
-        self.assertFalse(prune.is_dead({"name": "alive", "alive": True, "history": [{"delay": 0}]}))
-        self.assertFalse(
-            prune.is_dead({"name": "recovered", "history": [{"delay": 0}, {"delay": 42}]})
-        )
-        dead = {"name": "dead", "alive": False, "history": [{"delay": 0}]}
-        self.assertTrue(prune.is_dead(dead))
-        self.assertTrue(prune.is_dead({"history": [{"delay": 0}, {"delay": 0}]}, min_failures=2))
-        self.assertFalse(prune.is_dead({"history": [{"delay": 0}]}, min_failures=2))
-        self.assertEqual(prune.failure_count({"history": [{"delay": 0}, {"delay": 11}, {"delay": 0}]}), 2)
-
-    def test_slow_nodes_above_650ms_are_slow_and_pruned(self):
-        # Hard policy: >650ms is never usable; >=650ms edge is kept; alive=True
-        # does not rescue an over-650ms node.
-        self.assertFalse(prune.is_dead({"history": [{"delay": 650}]}))
-        self.assertTrue(prune.is_dead({"history": [{"delay": 651}]}))
-        self.assertEqual(
-            prune.node_issue({"alive": True, "history": [{"delay": 700}]}),
-            "slow",
-        )
-        # A configured higher value is clamped to 650ms.
-        self.assertEqual(prune._effective_max_delay(900), 650)
-        self.assertEqual(prune._effective_max_delay(0), 650)
-        self.assertEqual(prune._effective_max_delay(400), 400)
-
-        proxies = [
-            {"name": "slow700", "type": "ss", "server": "8.8.8.1", "port": 1, "password": "p", "alive": True, "history": [{"delay": 700}]},
-            {"name": "edge650", "type": "ss", "server": "8.8.8.2", "port": 2, "password": "p", "alive": True, "history": [{"delay": 650}]},
-            {"name": "mid450", "type": "ss", "server": "8.8.8.3", "port": 3, "password": "p", "alive": True, "history": [{"delay": 450}]},
-            {"name": "dead", "type": "ss", "server": "8.8.8.4", "port": 4, "password": "p", "alive": False, "history": [{"delay": 0}]},
-            {"name": "untested", "type": "ss", "server": "8.8.8.5", "port": 5, "password": "p"},
-        ]
-
-        class FakeController:
-            def providers(self):
-                return [{"name": "src"}]
-
-            def provider_info(self, name):
-                return {"proxies": proxies}
-
-        dead = prune.collect_dead({"prune": {"min_failures": 1}}, FakeController())
-        by_name = {item["name"]: item for item in dead}
-        self.assertEqual(set(by_name), {"slow700", "dead"})
-        self.assertEqual(by_name["slow700"]["reason"], "slow")
-        self.assertEqual(by_name["slow700"]["delay_ms"], 700)
-        self.assertEqual(by_name["dead"]["reason"], "timeout")
-
-        # A lower explicit cap removes the 450ms node too; >650 config is clamped.
-        dead400 = prune.collect_dead(
-            {"prune": {"min_failures": 1, "max_delay_ms": 400}}, FakeController()
-        )
-        self.assertIn("mid450", {item["name"] for item in dead400})
-        self.assertTrue(all(item["reason"] in ("slow", "timeout") for item in dead400))
-        dead900 = prune.collect_dead(
-            {"prune": {"min_failures": 1, "max_delay_ms": 900}}, FakeController()
-        )
-        self.assertEqual({item["name"] for item in dead900}, {"slow700", "dead"})
-
-        with tempfile.TemporaryDirectory() as tmp:
-            providers_dir = Path(tmp)
-            (providers_dir / "src.yaml").write_text(
-                yaml.safe_dump({"proxies": proxies}), encoding="utf-8"
-            )
-            settings = {
-                "prune": {"enabled": True, "after_refresh": True, "min_failures": 1, "max_remove_percent": 0},
-                "protocols": {},
-            }
-            written = {}
-            with mock.patch.object(prune, "PROVIDERS_DIR", providers_dir), \
-                 mock.patch.object(prune, "subscription_sources", return_value=[{"name": "src"}]), \
-                 mock.patch.object(prune, "ensure_dirs", lambda: None), \
-                 mock.patch("proxbox.fetcher.write_provider_file", side_effect=lambda n, p: written.setdefault(n, p) and str(providers_dir / f"{n}.yaml")), \
-                 mock.patch("proxbox.fetcher.rebuild_protocol_providers", return_value={}), \
-                 mock.patch("proxbox.configgen.generate_configs", return_value=[]), \
-                 mock.patch("proxbox.fastest.collect_nodes", return_value=[]), \
-                 mock.patch("proxbox.fastest.write_fastest"), \
-                 mock.patch("proxbox.views.write_snapshot"):
-                stats = prune.run_prune(settings, FakeController(), trigger="refresh")
-            self.assertTrue(stats["ok"])
-            self.assertEqual(stats["max_delay_ms"], 650)
-            self.assertEqual(stats["slow_detected"], 1)
-            self.assertEqual(stats["dead_detected"], 2)
-            self.assertEqual(stats["removed"], 2)
-            self.assertEqual(
-                [item["name"] for item in written["src"]],
-                ["edge650", "mid450", "untested"],
-            )
-            self.assertIn("650ms", prune.summary_text(stats))
-            self.assertIn("removed 2", prune.summary_text(stats))
-
-    def test_collect_dead_reads_provider_history(self):
-        proxies = [
-            {"name": "dead", "type": "ss", "server": "8.8.8.8", "port": 1, "password": "p", "alive": False, "history": [{"delay": 0}]},
-            {"name": "ok", "type": "ss", "server": "8.8.4.4", "port": 2, "password": "p", "alive": True, "history": [{"delay": 20}]},
-            {"name": "new", "type": "ss", "server": "9.9.9.9", "port": 3, "password": "p"},
-        ]
-
-        class FakeController:
-            def providers(self):
-                return [{"name": "default"}, {"name": "shadowmere"}]
-
-            def provider_info(self, name):
-                return {"proxies": proxies if name == "shadowmere" else []}
-
-        dead = prune.collect_dead({}, FakeController(), min_failures=1)
-        self.assertEqual([item["name"] for item in dead], ["dead"])
-        self.assertEqual(dead[0]["provider"], "shadowmere")
-        self.assertEqual(dead[0]["reason"], "timeout")
-
-    def test_run_prune_rewrites_sources_rebuilds_and_reloads(self):
-        class FakeController:
-            def __init__(self):
-                self.reloaded = False
-                self.config_reloaded = False
-
-            def providers(self):
-                return [{"name": "shadowmere"}]
-
-            def provider_info(self, name):
-                return {
-                    "proxies": [
-                        {"name": "dead", "type": "ss", "server": "8.8.8.8", "port": 1, "password": "p", "alive": False, "history": [{"delay": 0}]},
-                        {"name": "alive", "type": "ss", "server": "8.8.4.4", "port": 2, "password": "p", "alive": True, "history": [{"delay": 15}]},
-                        {"name": "untested", "type": "ss", "server": "9.9.9.9", "port": 3, "password": "p"},
-                    ]
-                }
-
-            def update_all_providers(self):
-                self.reloaded = True
-                return ["shadowmere"]
-
-            def reload_config(self, path):
-                self.config_reloaded = True
-
-        settings = {
-            "prune": {"enabled": True, "after_refresh": True, "after_run": True, "after_test": True, "min_failures": 1, "max_remove_percent": 0},
-            "protocols": {"enabled": ["ss", "socks", "mixed"]},
-            "fastest": {"top_n": 15},
-        }
-        ctrl = FakeController()
-        written = {}
-        with tempfile.TemporaryDirectory() as tmp:
-            providers = Path(tmp) / "providers"
-            providers.mkdir()
-            source_file = providers / "shadowmere.yaml"
-            source_file.write_text(
-                yaml.safe_dump(
-                    {
-                        "proxies": [
-                            {"name": "dead", "type": "ss", "server": "8.8.8.8", "port": 1, "password": "p"},
-                            {"name": "alive", "type": "ss", "server": "8.8.4.4", "port": 2, "password": "p"},
-                            {"name": "untested", "type": "ss", "server": "9.9.9.9", "port": 3, "password": "p"},
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
-
-            def fake_write(name, proxies):
-                written[name] = list(proxies)
-                return str(providers / f"{name}.yaml")
-
-            with mock.patch.object(prune, "PROVIDERS_DIR", providers), \
-                 mock.patch.object(prune, "subscription_sources", return_value=[{"name": "shadowmere"}]), \
-                 mock.patch.object(prune, "FASTEST_TXT", Path(tmp) / "fastest.txt"), \
-                 mock.patch.object(prune, "FASTEST_YAML", Path(tmp) / "fastest.yaml"), \
-                 mock.patch.object(prune, "ensure_dirs", lambda: None), \
-                 mock.patch("proxbox.fetcher.write_provider_file", side_effect=fake_write), \
-                 mock.patch("proxbox.fetcher.rebuild_protocol_providers", return_value={"proto-ss": 2}), \
-                 mock.patch("proxbox.configgen.generate_configs", return_value=["runtime/config.yaml"]), \
-                 mock.patch("proxbox.fastest.collect_nodes", return_value=[{"alive": True}]), \
-                 mock.patch("proxbox.fastest.write_fastest") as write_fastest, \
-                 mock.patch("proxbox.views.write_snapshot") as snapshot:
-                stats = prune.run_prune(settings, ctrl, trigger="refresh", timeout=1)
-
-        self.assertTrue(stats["ok"])
-        self.assertEqual(stats["removed"], 1)
-        self.assertEqual(stats["sources"][0]["before"], 3)
-        self.assertEqual(stats["sources"][0]["after"], 2)
-        self.assertEqual([p["name"] for p in written["shadowmere"]], ["alive", "untested"])
-        self.assertTrue(ctrl.reloaded)
-        self.assertTrue(ctrl.config_reloaded)
-        write_fastest.assert_called_once()
-        snapshot.assert_called_once()
-        self.assertIn("removed 1", prune.summary_text(stats))
-
-    def test_run_prune_respects_disable_flags_and_dry_run_and_cap(self):
-        settings = {
-            "prune": {"enabled": False},
-            "protocols": {},
-        }
-        disabled = prune.run_prune(settings, object(), trigger="manual")
-        self.assertTrue(disabled.get("skipped"))
-        settings["prune"] = {"enabled": True, "after_refresh": False}
-        skipped = prune.run_prune(settings, object(), trigger="refresh")
-        self.assertIn("after_refresh", skipped.get("skipped", ""))
-
-        proxies = [
-            {"name": f"dead{i}", "type": "ss", "server": f"8.8.8.{i+1}", "port": i + 1, "password": "p", "alive": False, "history": [{"delay": 0}]}
-            for i in range(3)
-        ] + [
-            {"name": "alive", "type": "ss", "server": "9.9.9.9", "port": 9, "password": "p", "history": [{"delay": 10}]}
-        ]
-
-        class FakeController:
-            def providers(self):
-                return [{"name": "src"}]
-
-            def provider_info(self, name):
-                return {"proxies": proxies}
-
-        with tempfile.TemporaryDirectory() as tmp:
-            providers_dir = Path(tmp)
-            (providers_dir / "src.yaml").write_text(yaml.safe_dump({"proxies": proxies}), encoding="utf-8")
-            settings = {
-                "prune": {"enabled": True, "after_refresh": True, "min_failures": 1, "max_remove_percent": 0},
-                "protocols": {},
-            }
-            with mock.patch.object(prune, "PROVIDERS_DIR", providers_dir), \
-                 mock.patch.object(prune, "subscription_sources", return_value=[{"name": "src"}]):
-                dry = prune.run_prune(settings, FakeController(), trigger="refresh", dry_run=True)
-            self.assertTrue(dry["dry_run"])
-            self.assertEqual(dry["removed"], 3)
-            self.assertEqual((providers_dir / "src.yaml").read_text(encoding="utf-8"), yaml.safe_dump({"proxies": proxies}))
-
-            settings["prune"]["max_remove_percent"] = 50
-            written = {}
-            with mock.patch.object(prune, "PROVIDERS_DIR", providers_dir), \
-                 mock.patch.object(prune, "subscription_sources", return_value=[{"name": "src"}]), \
-                 mock.patch.object(prune, "ensure_dirs", lambda: None), \
-                 mock.patch("proxbox.fetcher.write_provider_file", side_effect=lambda n, p: written.setdefault(n, p) and str(providers_dir / f"{n}.yaml")), \
-                 mock.patch("proxbox.fetcher.rebuild_protocol_providers", return_value={}), \
-                 mock.patch("proxbox.configgen.generate_configs", return_value=[]), \
-                 mock.patch("proxbox.fastest.collect_nodes", return_value=[]), \
-                 mock.patch("proxbox.fastest.write_fastest"), \
-                 mock.patch("proxbox.views.write_snapshot"):
-                capped = prune.run_prune(settings, FakeController(), trigger="refresh")
-            self.assertEqual(capped["removed"], 2)
-            self.assertTrue(capped["sources"][0]["capped"])
-            self.assertEqual(len(written["src"]), 2)
 
 
 class FastestPolicyTests(unittest.TestCase):
@@ -695,7 +451,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertNotIn("binaries", st)
 
 
-class CliPruneDiscoverySmokeTests(unittest.TestCase):
+class CliDiscoverySmokeTests(unittest.TestCase):
     def run_cli(self, *args):
         return subprocess.run(
             [sys.executable, "-m", "proxbox.cli", *args],
@@ -705,46 +461,38 @@ class CliPruneDiscoverySmokeTests(unittest.TestCase):
             timeout=45,
         )
 
-    def test_help_lists_prune_discover_and_new_protocols(self):
+    def test_help_lists_discover_and_new_protocols(self):
         proc = self.run_cli("help")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         out = proc.stdout.lower()
         for marker in (
-            "prune",
             "discover",
             "shadowsocks",
             "v2ray",
             "socks",
             "mixed",
-            "auto-prune",
             "discovery",
             "650ms",
             "include_dead",
             "/api/discovery",
         ):
             self.assertIn(marker, out)
-        for args in (("prune", "--help"), ("discover", "--help"), ("protocols", "--help")):
+        for args in (("discover", "--help"), ("protocols", "--help")):
             sub = self.run_cli(*args)
             self.assertEqual(sub.returncode, 0, sub.stderr)
-        self.assertIn("--dry-run", self.run_cli("prune", "--help").stdout)
+        self.assertIn("--dry-run", self.run_cli("discover", "--help").stdout)
         self.assertIn("--apply", self.run_cli("discover", "--help").stdout)
 
-    def test_status_mentions_auto_prune_and_free_discovery(self):
+    def test_status_mentions_free_discovery(self):
         proc = self.run_cli("status")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("Auto-prune", proc.stdout)
         self.assertIn("Free discovery", proc.stdout)
         self.assertIn("shadowsocks", proc.stdout)
         self.assertIn("v2ray", proc.stdout)
-        for marker in (
-            "650ms",
-            "max_delay_ms=650ms",
-            ">650ms",
-        ):
-            self.assertIn(marker, proc.stdout)
+        self.assertIn("max_ms=650", proc.stdout)
 
 
-class DashboardPruneDiscoveryApiTests(unittest.TestCase):
+class DashboardDiscoveryApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         web_dir = str(ROOT / "web")
@@ -757,54 +505,6 @@ class DashboardPruneDiscoveryApiTests(unittest.TestCase):
             django.setup()
         except Exception as exc:  # pragma: no cover
             raise unittest.SkipTest(f"Django unavailable: {exc}")
-
-    def test_prune_endpoints(self):
-        from django.test import RequestFactory
-        from dashboard import views
-
-        factory = RequestFactory()
-        settings = {
-            "prune": {
-                "enabled": True,
-                "after_refresh": True,
-                "after_run": True,
-                "after_test": True,
-                "min_failures": 1,
-                "max_remove_percent": 0,
-            }
-        }
-        with mock.patch.object(views, "load_settings", return_value=settings):
-            get_res = views.api_prune(factory.get("/api/prune"))
-            self.assertEqual(get_res.status_code, 200)
-            data = json.loads(get_res.content.decode("utf-8"))
-            self.assertTrue(data["ok"])
-            self.assertTrue(data["prune"]["enabled"])
-            self.assertEqual(data["prune"]["max_delay_ms"], 650)
-            self.assertIn("endpoint", data["prune"])
-
-            with mock.patch.object(views, "_controller", side_effect=RuntimeError("offline")), \
-                 mock.patch(
-                     "proxbox.prune.run_prune",
-                     return_value={"ok": True, "dry_run": True, "removed": 2, "sources": []},
-                 ) as run:
-                post_res = views.api_prune(
-                    factory.post(
-                        "/api/prune",
-                        data=json.dumps({"dry_run": True}),
-                        content_type="application/json",
-                    )
-                )
-            self.assertEqual(post_res.status_code, 200)
-            post_data = json.loads(post_res.content.decode("utf-8"))
-            self.assertTrue(post_data["ok"])
-            self.assertEqual(post_data["prune"]["removed"], 2)
-            run.assert_called_once()
-            self.assertEqual(views.api_prune(factory.put("/api/prune")).status_code, 405)
-
-        # Explicit >650ms value is clamped to the hard 650ms policy ceiling.
-        sensor = {"prune": {"max_delay_ms": 900}}
-        self.assertEqual(views._prune_status(sensor)["max_delay_ms"], 650)
-        self.assertEqual(views._prune_status({"prune": {"max_delay_ms": 400}})["max_delay_ms"], 400)
 
     def test_discovery_endpoints(self):
         from django.test import RequestFactory
@@ -855,32 +555,21 @@ class DashboardPruneDiscoveryApiTests(unittest.TestCase):
             run.assert_called_once()
             self.assertEqual(views.api_discovery(factory.put("/api/discovery")).status_code, 405)
 
-    def test_dashboard_index_surfaces_prune_discovery_and_dead_filter(self):
+    def test_dashboard_index_surfaces_discovery_and_dead_filter(self):
         from django.test import RequestFactory
         from dashboard import views
 
         html = views.index(RequestFactory().get("/")).content.decode("utf-8")
         for marker in (
-            'id="prunePanel"',
-            'id="pruneBtn"',
-            'id="pruneDryBtn"',
-            'id="pruneCheckBtn"',
             'id="discoveryPanel"',
             'id="discBtn"',
             'id="discDryBtn"',
             'id="showDeadBox"',
-            "/api/prune",
             "/api/discovery",
             "include_dead=1",
-            "renderPrune(",
             "renderDiscovery(",
-            "pruneNow(",
             "discoverNow(",
             "disc.title",
-            "prune.title",
-            "prune.k.delay",
-            "max_delay_ms",
-            "650ms",
         ):
             self.assertIn(marker, html)
 
