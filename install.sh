@@ -325,13 +325,28 @@ if [ "$OFFLINE" -eq 1 ]; then
     die "offline install needs a prepared ./venv with PyYAML — create it once online, or run without --offline"
   fi
 else
-  if ! python3 -m venv --help >/dev/null 2>&1; then
-    inf "python3-venv missing — installing via apt"
-    apt_install python3-venv python3-pip || die "python3-venv is required (sudo apt install python3-venv)"
+  PYVER_PKG="$(python3 -c 'import sys; print("python%d.%d-venv" % sys.version_info[:2])' 2>/dev/null || true)"
+  [ -n "$PYVER_PKG" ] || PYVER_PKG="python3-venv"
+  if ! python3 -c 'import venv, ensurepip' >/dev/null 2>&1; then
+    if [ -z "$SUDO" ] && [ "$(id -u)" -ne 0 ]; then
+      die "$PYVER_PKG is required — run: sudo apt install $PYVER_PKG"
+    fi
+    inf "python3-venv/ensurepip missing — installing $PYVER_PKG via apt"
+    apt_install "$PYVER_PKG" || apt_install python3-venv || true
+    if ! python3 -c 'import venv, ensurepip' >/dev/null 2>&1; then
+      die "venv creation failed — install it manually with: sudo apt install $PYVER_PKG"
+    fi
   fi
-  if [ ! -x "$ROOT/venv/bin/python" ]; then
+  if [ ! -x "$ROOT/venv/bin/python" ] || [ ! -x "$ROOT/venv/bin/pip" ]; then
+    if [ -e "$ROOT/venv" ]; then
+      inf "removing incomplete ./venv"
+      rm -rf "$ROOT/venv"
+    fi
     inf "creating isolated virtual environment at ./venv"
-    python3 -m venv "$ROOT/venv" || die "venv creation failed (is python3-venv installed?)"
+    if ! python3 -m venv "$ROOT/venv"; then
+      rm -rf "$ROOT/venv"
+      die "venv creation failed — install it manually with: sudo apt install $PYVER_PKG"
+    fi
   fi
   inf "installing python dependencies inside ./venv (isolated, no system site-packages)"
   "$ROOT/venv/bin/pip" install --upgrade pip -q >/dev/null 2>&1 || true
