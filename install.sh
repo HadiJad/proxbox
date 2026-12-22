@@ -46,6 +46,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
+# ---------------------------------------------------------------- script modes
+# Fresh checkouts (e.g. from a Windows filesystem or an archive without modes)
+# may lose the executable bit; keep the wrappers callable either way.
+chmod +x "$ROOT/proxbox-cli" "$ROOT/update.sh" "$ROOT/web.sh" "$ROOT/opx.sh" \
+  "$ROOT/start.sh" "$ROOT/status.sh" "$ROOT/stop.sh" "$ROOT/uninstall.sh" \
+  "$ROOT/aliases.sh" 2>/dev/null || true
+
 # ---------------------------------------------------------------- flags
 NO_START=0
 NO_SYSTEMD=0
